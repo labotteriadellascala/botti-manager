@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Export Excel ordini: una riga per ordine e sotto una riga per ogni prodotto (codice, nome, finitura, incisioni, accessori, fuori standard, note, prezzo listino), raggruppate e filtrabili.">v3.52 — 26/11/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="L'incisione personalizzata scelta dal cliente all'accettazione (+ € 45,00) ora è visibile ovunque: badge ✒ nelle liste preventivi, banner nell'editor, riga dedicata su scheda stampabile e PDF con totale complessivo.">v3.53 — 29/11/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.52';
+window.APP_VERSION = '3.53';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -10167,7 +10167,7 @@ async function caricaPreventivi(force){
   if (_prevLoaded && !force) return;
   // niente allegati/righe pesanti nella lista: li carico solo aprendo il singolo preventivo
   const { data, error } = await sb.from('preventivi')
-    .select('id,lead_id,ordine_id,numero,token,stato,valido_fino,imponibile,sconto_totale,iva_percent,totale,cliente_nome,updated_at,created_at,accettato_at')
+    .select('id,lead_id,ordine_id,numero,token,stato,valido_fino,imponibile,sconto_totale,iva_percent,totale,cliente_nome,updated_at,created_at,accettato_at,incisione_testo')
     .order('created_at',{ascending:false});
   if (error) { console.error('Preventivi:', error.message); return; }
   _prevList = data || []; _prevLoaded = true;
@@ -10180,6 +10180,7 @@ function _prevListaHtml(leadId){
     <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--border);font-size:12px">
       <span class="text-mono" style="min-width:64px">${_at(p.numero||'—')}</span>
       <span class="badge ${PREV_STATO_BADGE[p.stato]||'badge-gray'}" style="font-size:10px">${p.stato||'bozza'}</span>
+      ${p.incisione_testo?`<span title="Incisione personalizzata scelta dal cliente all'accettazione (+ € 45,00 oltre il totale): ${_at(p.incisione_testo)}" style="font-size:10px;background:var(--amber-bg);border:1px solid var(--amber);border-radius:99px;padding:1px 7px;white-space:nowrap;cursor:help">✒ +45&nbsp;€</span>`:''}
       <span style="flex:1;text-align:right;font-variant-numeric:tabular-nums">${p.totale!=null?_prevEuro(p.totale):''}</span>
       <button class="btn btn-sm btn-ghost" style="font-size:11px" onclick="apriEditorPreventivo('${leadId}','${p.id}')">Apri</button>
       ${(p.stato==='accettato'||p.stato==='lavorato')?`<button class="btn btn-sm btn-primary" style="font-size:11px" title="Crea un ordine precompilato con i dati di questo preventivo" onclick="creaOrdineDaPreventivo('${p.id}')">→ Crea ordine</button>`:''}
@@ -10220,6 +10221,7 @@ function _scriviRiferimentoPreventivo(win, p){
       <h3>Voci</h3>
       <table><thead><tr><th>Descrizione</th><th style="text-align:center">Q.tà</th><th style="text-align:right">Prezzo</th><th style="text-align:right">Sconto</th></tr></thead><tbody>${righeHtml}</tbody></table>
       <div class="tot">Totale (IVA inclusa): ${eur(p.totale)}</div>
+      ${p.incisione_testo?`<div style="text-align:right;font-size:13px;margin-top:4px">✒ Incisione personalizzata scelta all'accettazione: <b>+ € 45,00</b> <span style="color:#666">— ${esc(p.incisione_testo)}</span></div><div class="tot">Totale complessivo con incisione: ${eur((Number(p.totale)||0)+45)}</div>`:''}
       ${misHtml}
       ${p.note?`<h3>Note</h3><div class="note">${esc(p.note)}</div>`:''}
       ${imgHtml?`<h3>Rendering</h3>${imgHtml}`:''}
@@ -10257,6 +10259,7 @@ async function _preventivoPdfBlob(p){
     const q=(r.qta!=null&&r.qta!=='')?('  x'+r.qta):''; const pr=(r.prezzo!=null&&r.prezzo!=='')?('  '+eur(r.prezzo)):''; const sc=r.sconto?('  (sconto '+eur(r.sconto)+')'):'';
     line('- '+d+q+pr+sc,10); });
   y+=1; line('Totale (IVA inclusa): '+eur(p.totale),12,'bold',[139,58,26]);
+  if(p.incisione_testo){ line('Incisione personalizzata scelta all\'accettazione (+ EUR 45,00): '+p.incisione_testo,10); line('Totale complessivo con incisione: '+eur((Number(p.totale)||0)+45),12,'bold',[139,58,26]); }
   if(p.misure && typeof p.misure==='object'){ const parts=Object.entries(p.misure).filter(([k,v])=>v!==''&&v!=null).map(([k,v])=>k+': '+v); if(parts.length){ y+=3; line('MISURE / FINITURE',9,'bold',[139,58,26]); line(parts.join('   -   '),10); } }
   if(p.note){ y+=3; line('NOTE',9,'bold',[139,58,26]); line(p.note,10); }
   const alleg=(Array.isArray(p.allegati)?p.allegati:[]).map(a=>a&&(a.url||a.dataURL)).filter(Boolean);
@@ -10335,6 +10338,9 @@ async function creaOrdineDaPreventivo(prevId){
     consegna: gm('consegna_richiesta') || '',   // data di consegna richiesta dal cliente all'accettazione (facoltativa)
     stato: 'Inserito',
     prezzoTotale: totConInc,
+    // v3.53: l'incisione scelta all'accettazione arriva anche nel campo Incisioni della prima riga prodotto
+    // (segnaposto compreso: quando il cliente comunica la frase, basta sostituirla lì)
+    ...(incisione ? { righe:[{ prodotto:'', prodottoNome:'', accessori:[], note:'', fuoriStandard:false, colore:'', incisioni: incisione }] } : {}),
     noteOrdine: nota,
     indirizzoSpedizione: {
       via: gm('cliente_indirizzo','cliente_via'),
@@ -10506,6 +10512,7 @@ async function apriEditorPreventivo(leadId, prevId, ordineId, oeNum){
       <button class="btn btn-sm btn-ghost" onclick="chiudiEditorPreventivo()">Chiudi</button>
     </div>
     <div class="pv-page">
+      ${p.incisione_testo?`<div style="background:var(--amber-bg);border:1px solid var(--amber);border-radius:var(--radius);padding:10px 12px;font-size:13px;margin-bottom:12px">✒ <b>Incisione personalizzata</b> scelta dal cliente all'accettazione (<b>+ € 45,00</b> oltre il totale del preventivo): <i>${_at(p.incisione_testo)}</i></div>`:''}
       <div class="card">
         <div class="card-title">Cliente${sorgente?' · '+sorgente:''}</div>
         <div class="form-grid">
@@ -10818,6 +10825,7 @@ function mostraListaPreventivi(stato){
       return `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border);font-size:12px">
         <span class="text-mono" style="min-width:66px">${_at(p.numero||'—')}</span>
         <span class="badge ${PREV_STATO_BADGE[p.stato]||'badge-gray'}" style="font-size:10px">${p.stato||'bozza'}</span>
+        ${p.incisione_testo?`<span title="Incisione personalizzata scelta dal cliente all'accettazione (+ € 45,00 oltre il totale): ${_at(p.incisione_testo)}" style="font-size:10px;background:var(--amber-bg);border:1px solid var(--amber);border-radius:99px;padding:1px 7px;white-space:nowrap;cursor:help">✒ +45&nbsp;€</span>`:''}
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_at(chi)}</span>
         <span class="text-mono" style="font-variant-numeric:tabular-nums">${p.totale!=null?_prevEuro(p.totale):''}</span>
         <button class="btn btn-sm btn-ghost" style="font-size:11px" onclick="closeModal();apriEditorPreventivo('${p.lead_id}','${p.id}')">Apri</button>
