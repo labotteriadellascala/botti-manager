@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="L'incisione personalizzata scelta dal cliente all'accettazione (+ € 45,00) ora è visibile ovunque: badge ✒ nelle liste preventivi, banner nell'editor, riga dedicata su scheda stampabile e PDF con totale complessivo.">v3.53 — 29/11/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Calcolo prezzi nell'editor preventivi: prezzi reali di listino senza i ricarichi per famiglia; la voce elenca gli accessori per nome; «Crea ordine da preventivo» precompila la riga prodotto con modello e accessori del calcolatore.">v3.54 — 29/11/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.53';
+window.APP_VERSION = '3.54';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -10338,9 +10338,26 @@ async function creaOrdineDaPreventivo(prevId){
     consegna: gm('consegna_richiesta') || '',   // data di consegna richiesta dal cliente all'accettazione (facoltativa)
     stato: 'Inserito',
     prezzoTotale: totConInc,
-    // v3.53: l'incisione scelta all'accettazione arriva anche nel campo Incisioni della prima riga prodotto
-    // (segnaposto compreso: quando il cliente comunica la frase, basta sostituirla lì)
-    ...(incisione ? { righe:[{ prodotto:'', prodottoNome:'', accessori:[], note:'', fuoriStandard:false, colore:'', incisioni: incisione }] } : {}),
+    // v3.54: le voci nate dal Calcolo prezzi (riga.cat) diventano righe prodotto già
+    // compilate: modello selezionato e accessori spuntati, come per anagrafica e prezzo.
+    // L'incisione dell'accettazione (v3.53) finisce nel campo Incisioni della prima riga
+    // (segnaposto compreso: quando il cliente comunica la frase, basta sostituirla lì).
+    ...(function(){
+      const catProd = DB.get('prodotti')||[], catAcc = DB.get('accessori')||[];
+      const righeOrd = [];
+      (Array.isArray(p.righe)?p.righe:[]).forEach(r=>{
+        if (!r || !r.cat || !r.cat.prodotto) return;
+        const ids = Array.isArray(r.cat.accessori)?r.cat.accessori:[];
+        const prod = catProd.find(x=>x.id===r.cat.prodotto);
+        const n = Math.max(1, Math.min(10, Math.round(Number(r.qta)||1)));   // qta 2 → 2 righe prodotto
+        for (let k=0;k<n;k++) righeOrd.push({ prodotto:r.cat.prodotto, prodottoNome:(prod&&prod.nome)||r.cat.prodottoNome||'', accessori:catAcc.filter(a=>ids.indexOf(a.id)>=0), note:'', fuoriStandard:false, colore:'', incisioni:'' });
+      });
+      if (incisione){
+        if (righeOrd.length) righeOrd[0].incisioni = incisione;
+        else righeOrd.push({ prodotto:'', prodottoNome:'', accessori:[], note:'', fuoriStandard:false, colore:'', incisioni: incisione });
+      }
+      return righeOrd.length ? { righe: righeOrd } : {};
+    })(),
     noteOrdine: nota,
     indirizzoSpedizione: {
       via: gm('cliente_indirizzo','cliente_via'),
@@ -10600,6 +10617,9 @@ function _prevAggiungiRiga(d){
    +`<button class="btn btn-sm btn-ghost" style="color:var(--red)" title="Rimuovi">×</button>`;
   div.querySelectorAll('input').forEach(i=>i.addEventListener('input',_prevRicalcola));
   div.querySelector('button').addEventListener('click',()=>{ div.remove(); _prevRicalcola(); });
+  // metadati di catalogo della voce (prodotto/accessori dal Calcolo prezzi): vivono
+  // sull'elemento e vengono riletti al salvataggio, così sopravvivono alle modifiche
+  div._cat = d.cat || null;
   wrap.appendChild(div);
 }
 function _prevLeggiRighe(){
@@ -10608,7 +10628,7 @@ function _prevLeggiRighe(){
     const prezzo=_prevParseNum(r.querySelector('.pv-prezzo').value);   // LORDO, IVA inclusa
     const sconto=_prevParseNum(r.querySelector('.pv-sc').value);        // sconto assoluto in €
     const totApp=Math.max(0, qta*prezzo - sconto);
-    return { desc:r.querySelector('.pv-desc').value, qta, prezzo, sconto, totApp, totListino:qta*prezzo };
+    return { desc:r.querySelector('.pv-desc').value, qta, prezzo, sconto, totApp, totListino:qta*prezzo, ...(r._cat?{cat:r._cat}:{}) };
   });
 }
 function _prevRicalcola(){
@@ -10663,7 +10683,7 @@ function _prevRenderThumbs(){
 async function salvaPreventivo(genera){
   const val=id=>{const e=document.getElementById(id); return e?e.value:'';};
   const t=_prevRicalcola();
-  const righe=_prevLeggiRighe().map(r=>({desc:r.desc,qta:r.qta,prezzo:r.prezzo,sconto:r.sconto,totApp:r.totApp}));
+  const righe=_prevLeggiRighe().map(r=>({desc:r.desc,qta:r.qta,prezzo:r.prezzo,sconto:r.sconto,totApp:r.totApp,...(r.cat?{cat:r.cat}:{})}));
   if (genera && !righe.some(r=>r.totApp>0)){ alert('Aggiungi almeno una voce con un prezzo prima di generare il link.'); return; }
   const validita=parseInt(val('pv-val'),10);
   const vf=new Date(Date.now()+((isNaN(validita)?7:validita)*86400000));
@@ -10958,9 +10978,11 @@ function _pvcTotale(){
   const accs=(typeof getAccessori==='function')?getAccessori():[];
   const p=prods.find(x=>x.id===_pvcMod);
   if(!p) return {p:null, tot:0, nAcc:0};
-  let tot=prezzoFinale(p.prezzoBase,p.famiglia), nAcc=0;
-  accs.forEach(a=>{ if(_pvcAcc[a.id]){ tot+=prezzoFinale(a.prezzo,p.famiglia); nAcc++; } });
-  return {p, tot, nAcc};
+  // v3.54: nel preventivo i prezzi sono quelli REALI di listino (prezzoBase), SENZA
+  // i ricarichi per famiglia del Calcolo prezzi (quelli servono solo lì)
+  let tot=Number(p.prezzoBase)||0; const sel=[];
+  accs.forEach(a=>{ if(_pvcAcc[a.id]){ tot+=Number(a.prezzo)||0; sel.push(a); } });
+  return {p, tot, nAcc:sel.length, acc:sel};
 }
 function _pvcRender(){
   const ov=document.getElementById('pvcalc-ov'); if(!ov) return;
@@ -10994,7 +11016,7 @@ function _pvcRender(){
           </div>
           <button class="btn btn-primary" ${r.p?'':'disabled'} onclick="aggiungiVoceDaCalcolo()">Aggiungi al preventivo</button>
         </div>
-        <div style="font-size:11px;color:var(--ink3);margin-top:8px">Prezzo dal listino del Calcolo prezzi. Verifica che l'IVA sia coerente (il preventivo usa prezzi IVA inclusa).</div>
+        <div style="font-size:11px;color:var(--ink3);margin-top:8px">Prezzo reale di listino, <b>senza i ricarichi</b> del Calcolo prezzi. Verifica che l'IVA sia coerente (il preventivo usa prezzi IVA inclusa).</div>
       </div>
     </div>`;
 }
@@ -11004,7 +11026,11 @@ function _pvcToggleAcc(id){ _pvcAcc[id]=!_pvcAcc[id]; _pvcRender(); }
 function aggiungiVoceDaCalcolo(){
   const r=_pvcTotale();
   if(!r.p) return;
-  _prevAggiungiRiga({ desc: r.p.nome + (r.nAcc?' + '+r.nAcc+' accessori':''), qta:1, prezzo:r.tot, sconto:0 });
+  // v3.54: la voce elenca gli accessori per nome, e porta con sé gli id di catalogo
+  // (riga.cat): servono a «Crea ordine da preventivo» per precompilare la riga prodotto
+  const nomi=r.acc.map(a=>a.nome);
+  _prevAggiungiRiga({ desc: r.p.nome + (nomi.length?' + accessori: '+nomi.join(', '):''), qta:1, prezzo:r.tot, sconto:0,
+    cat:{ prodotto:r.p.id, prodottoNome:r.p.nome, accessori:r.acc.map(a=>a.id) } });
   _prevRicalcola();
   chiudiCalcoloPrezzoPrev();
 }
