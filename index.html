@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Calcolo prezzi nell'editor preventivi: menu Finitura/Colore (stesso elenco degli ordini); il colore compare nella voce del preventivo e arriva già selezionato sulla riga prodotto quando crei l'ordine.">v3.55 — 29/11/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano produzione: la colonna Consegnato ora mostra in alto gli ordini modificati più di recente (ultimo spostamento/salvataggio prima).">v3.56 — 29/11/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.55';
+window.APP_VERSION = '3.56';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -6407,6 +6407,12 @@ function renderProduzione() {
         if (ga !== gb) return ga - gb;
         if (!a.consegna && !b.consegna) return 0;   // entrambi senza data: restano come sono
         return a.consegna < b.consegna ? -1 : (a.consegna > b.consegna ? 1 : 0);   // dentro al gruppo: data crescente
+      }
+      if (stato === 'Consegnato') {
+        // Consegnato: le card modificate più di recente in alto. _updatedAt è l'updated_at
+        // di Supabase (si rinnova a ogni salvataggio/spostamento); ripiego su dataConsegnato
+        // per ordini senza segnale. Confronto su stringhe ISO: l'ordine alfabetico coincide col tempo.
+        return String(b._updatedAt||b.dataConsegnato||'').localeCompare(String(a._updatedAt||a.dataConsegnato||''));
       }
       // Altre colonne: ordini SENZA data di consegna in cima; quelli con data, ordinati per consegna più vicina
       const da = a.consegna ? new Date(a.consegna).getTime() : null;
