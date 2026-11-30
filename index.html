@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano produzione: anche Completato e Saldato (come Consegnato) mostrano in alto gli ordini modificati più di recente.">v3.57 — 29/11/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro Finanziario: le partite di giro (versamenti IVA, note di credito — natura «Escluso dall'analisi») restano in cassa ma spariscono da Competenza, matrice costi e costi medi per natura.">v3.58 — 30/11/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.57';
+window.APP_VERSION = '3.58';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12800,6 +12800,10 @@ const BE_VAR = ["Costo variabile"];
 // Commissioni, Iva (versamento), Note di credito.
 const BE_FIX_MASTRINI = ['inps','inail','finanziamento'];
 const beFisso = m => BE_FIX.includes(nat(m.categoria)) || BE_FIX_MASTRINI.includes(String(m.categoria||'').trim().toLowerCase());
+// Partite di giro (versamenti IVA, note di credito): contano in CASSA (soldi veri che si
+// muovono) ma NON nelle viste economiche a competenza, dove sarebbero un doppione
+// (l'IVA è già fuori dai valori netti dei mesi in cui è maturata).
+const esclusoAnalisi = m => nat(m.categoria)==="Escluso dall'analisi";
 const MESI = ["Gennaio","Febbraio","Marzo","Aprile","Maggio","Giugno","Luglio","Agosto","Settembre","Ottobre","Novembre","Dicembre"];
 
 let EDIT_ID = null, BUILT = false, TAB = 'mov';
@@ -13358,6 +13362,7 @@ function renderResoconto(){
       const o=cassaMap[key]||(cassaMap[key]={cE:0,cU:0,cD:0,cC:0});
       if(m.tipo==='Entrata'){ o.cE+=qc.lordo; o.cD+=qc.lordo*fIva; } else { o.cU+=qc.lordo; o.cC+=qc.lordo*fIva; }
     });
+    if(esclusoAnalisi(m)) return;   // partite di giro: solo cassa, mai competenza
     finSpread(m).forEach(q=>{
       yset.add(String(q.y));
       const key=q.y+'-'+q.mi; const o=compMap[key]||(compMap[key]={kE:0,kU:0,kD:0,kC:0});
@@ -13390,6 +13395,7 @@ function renderResoconto(){
   const catMx = {};                                  // categoria -> [12] costi netti per mese (solo anno curY)
   arr.forEach(m=>{
     if(m.tipo!=='Uscita') return;                    // matrice = solo costi (uscite)
+    if(esclusoAnalisi(m)) return;                    // partite di giro fuori dalla matrice
     const k = m.categoria || '—';
     finSpread(m).forEach(q=>{
       if(String(q.y)!==String(curY)) return;
@@ -13411,6 +13417,7 @@ function renderResoconto(){
   const mesiChiusi = (()=>{ const out=[]; const d=new Date(); d.setDate(1); for(let k=0;k<12;k++){ d.setMonth(d.getMonth()-1); out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); } return out; })();
   const mBuck = {};   // 'YYYY-MM' -> { ent: entrate nette, nat: {natura: costo netto}, cat: {mastrino: netto} }
   arr.forEach(m=>{
+    if(esclusoAnalisi(m)) return;   // partite di giro fuori dalle medie per natura
     const nMov = nat(m.categoria), cMov = m.categoria || '—';
     finSpread(m).forEach(q=>{
       const key=q.y+'-'+String(q.mi+1).padStart(2,'0');
@@ -13428,7 +13435,7 @@ function renderResoconto(){
   // quei mesi NON entrano in queste medie, né nelle somme né nel divisore.
   const mcPrimo = [...mesiChiusi].reverse().find(k=>{ const b=mBuck[k]; return !!b && Math.abs(b.ent)>0.005; })
                || [...mesiChiusi].reverse().find(_mcHasData) || null;
-  const MC_NATURE = ['Entrata', ...NAT_ORDER, "Escluso dall'analisi"];
+  const MC_NATURE = ['Entrata', ...NAT_ORDER];
   const mcCols = [4,8,12].map(N=>{
     // X = mesi chiusi della finestra dal primo mese utile in poi: un mese senza
     // movimenti DOPO l'inizio dello storico conta comunque nel divisore.
@@ -13492,7 +13499,7 @@ function renderResoconto(){
    </div>
    <div class="card" style="padding:0"><div class="table-wrap"><table>
      <thead>
-       <tr><th></th><th colspan="4" style="text-align:center">CASSA (incassato / pagato, importi lordi)</th><th colspan="4" style="text-align:center;border-left:2px solid var(--border2)">COMPETENZA (valori netti, IVA esclusa)</th></tr>
+       <tr><th></th><th colspan="4" style="text-align:center">CASSA (incassato / pagato, importi lordi)</th><th colspan="4" style="text-align:center;border-left:2px solid var(--border2)" title="Vista economica: valori al netto dell'IVA. Le partite di giro (versamenti IVA, note di credito — natura «Escluso dall'analisi») contano solo nella Cassa.">COMPETENZA (valori netti, IVA e partite di giro escluse)</th></tr>
        <tr><th>Mese</th><th style="text-align:right">Entrate</th><th style="text-align:right">Uscite</th><th style="text-align:right">Saldo</th><th style="text-align:right">IVA netta</th><th style="text-align:right;border-left:2px solid var(--border2)">Entrate</th><th style="text-align:right">Uscite</th><th style="text-align:right">Saldo</th><th style="text-align:right">IVA netta</th></tr>
      </thead>
      <tbody>${cmpRows}</tbody>
@@ -13521,10 +13528,10 @@ function renderResoconto(){
      <thead><tr><th>Natura</th>${mcTh}</tr></thead>
      <tbody>${mcRows}</tbody>
    </table></div></div>
-   <div style="font-size:11px;color:var(--ink3);margin-top:6px;max-width:640px">Il mese in corso è escluso. Lo storico parte dal primo mese con incassi registrati: le quote di competenza di movimenti retrodatati prima di quel mese restano fuori da queste medie. Ogni media divide per i mesi chiusi con dati da lì in poi: finché la finestra non è piena, l'intestazione indica «(su X mesi)». La % accanto all'importo è sull'incassato medio dello stesso periodo. Clicca una natura per aprire l'elenco dei suoi mastrini.</div>
+   <div style="font-size:11px;color:var(--ink3);margin-top:6px;max-width:640px">Il mese in corso è escluso. Lo storico parte dal primo mese con incassi registrati: le quote di competenza di movimenti retrodatati prima di quel mese restano fuori da queste medie. Ogni media divide per i mesi chiusi con dati da lì in poi: finché la finestra non è piena, l'intestazione indica «(su X mesi)». La % accanto all'importo è sull'incassato medio dello stesso periodo. Le voci «Escluso dall'analisi» (versamenti IVA, note di credito) non compaiono. Clicca una natura per aprire l'elenco dei suoi mastrini.</div>
 
    <div class="fin-secT">Costi per categoria per mese — ${curY}
-     <span style="font-weight:400;font-size:11px;color:var(--ink3)">(competenza ripartita, valori netti)</span></div>
+     <span style="font-weight:400;font-size:11px;color:var(--ink3)">(competenza ripartita, valori netti, senza le voci «Escluso dall'analisi»)</span></div>
    <div class="card" style="padding:0"><div class="table-wrap"><table>
      <thead><tr><th>Categoria</th>${mesiTh}<th style="text-align:right;border-left:2px solid var(--border2)">Totale ${curY}</th></tr></thead>
      <tbody>${catRows}${catTotRow}</tbody>
