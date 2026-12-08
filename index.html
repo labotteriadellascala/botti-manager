@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Prodotti → Inserimento rapido: nuovo pulsante «Importa da SolidWorks» — incolla la distinta (nome;quantità) estratta dall'assieme con strumenti\Distinta-SW-appunti.bat; i nomi che combaciano coi materiali in archivio nascono «Esistente», gli altri «Nuovo».">v3.59 — 08/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Importa da SolidWorks: segnaposto del riquadro non più scambiabile per dati veri («Incolla qui con Ctrl+V…») e avviso esplicito quando Chrome blocca la lettura automatica degli appunti, con l'alternativa manuale.">v3.60 — 08/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.59';
+window.APP_VERSION = '3.60';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -7826,20 +7826,20 @@ function rapApplicaImport(items){
   renderRapido();
 }
 window.rapImportaSW = function(){
-  const apri = txt => rapImportaSWBox(txt);
   if(navigator.clipboard && navigator.clipboard.readText){
-    navigator.clipboard.readText().then(txt=>apri(txt), ()=>apri(''));
-  } else apri('');
+    navigator.clipboard.readText().then(txt=>rapImportaSWBox(txt,false), ()=>rapImportaSWBox('',true));
+  } else rapImportaSWBox('',true);
 };
-window.rapImportaSWBox = function(testo){
+window.rapImportaSWBox = function(testo, bloccato){
   showModal('Importa distinta da SolidWorks', `
+    ${bloccato?`<div class="alert alert-amber" style="display:block;padding:8px 12px;margin-bottom:8px;font-size:12.5px"><b>Chrome non mi ha lasciato leggere gli appunti da solo.</b> Nessun problema: clicca nel riquadro e premi <b>Ctrl+V</b>. Per le prossime volte puoi consentire l'accesso agli appunti dall'icona 📋 in alto nella finestra.</div>`:''}
     <div style="font-size:12px;color:var(--ink3);margin-bottom:8px">
       Una riga per componente, formato <b>nome;quantità</b> (il solo nome vale 1).
-      Con l'assieme aperto in SolidWorks, il doppio clic su <b>strumenti\\Distinta-SW-appunti.bat</b>
-      (nella cartella del gestionale sul PC) copia la distinta negli appunti e qui la trovi già pronta.
+      Con l'assieme aperto in SolidWorks, il doppio clic su <b>«Distinta SolidWorks»</b> (Desktop,
+      oppure strumenti\\Distinta-SW-appunti.bat nella cartella del gestionale) copia la distinta negli appunti.
       Controlla, correggi se serve, poi Importa.</div>
     <textarea id="rap-imp-testo" style="width:100%;min-height:200px;font-family:var(--mono);font-size:12px"
-      placeholder="383 - costola;6&#10;383 - schienale;1"></textarea>
+      placeholder="Incolla qui con Ctrl+V la distinta copiata dagli appunti…"></textarea>
   `, [
     {label:'Annulla', action:'renderRapido()'},
     {label:'Importa →', action:'rapImportaSWTesto()', primary:true},
