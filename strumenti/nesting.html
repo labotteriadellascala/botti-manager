@@ -860,10 +860,21 @@ const NestCore = (function () {
         const tt = vero(p.tx, p.ty);
         return { id: p.id, nome: p.nome, a: Math.round(norm360(V.phi + sg * p.a) * 1000) / 1000, m: !!p.m !== !!V.s, tx: tt[0], ty: tt[1], bb: ingombro(P), P };
       });
-      // striscia libera rimasta dal lato opposto all'inizio
-      const libero = d.tipo === 'rett' ? Math.max(0, l.L - l.usata - cfg.margine) : 0;
-      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi,
-        libero: libero > 0 ? { w: V.gira ? d.L : libero, h: V.gira ? libero : d.W, lato: V.lato } : null });
+      // ritaglio: striscia libera dal lato opposto all'inizio, staccata da una linea a 'gap' dai pezzi
+      let libero = null;
+      if (d.tipo === 'rett' && pezzi.length) {
+        const e = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+        for (const p of pezzi) { e.x0 = Math.min(e.x0, p.bb.x0); e.y0 = Math.min(e.y0, p.bb.y0); e.x1 = Math.max(e.x1, p.bb.x1); e.y1 = Math.max(e.y1, p.bb.y1); }
+        const su = (v) => Math.ceil((v + cfg.gap + TOL) * 10) / 10, giu = (v) => Math.floor((v - cfg.gap - TOL) * 10) / 10;
+        const v = cfg.verso || 'sx';
+        let rt = null, ln = null;
+        if (v === 'sx')    { const c = su(e.x1);  if (c < d.L) { rt = { x0: c, y0: 0, x1: d.L, y1: d.W }; ln = [c, 0, c, d.W]; } }
+        if (v === 'dx')    { const c = giu(e.x0); if (c > 0)   { rt = { x0: 0, y0: 0, x1: c, y1: d.W };   ln = [c, 0, c, d.W]; } }
+        if (v === 'basso') { const c = su(e.y1);  if (c < d.W) { rt = { x0: 0, y0: c, x1: d.L, y1: d.W }; ln = [0, c, d.L, c]; } }
+        if (v === 'alto')  { const c = giu(e.y0); if (c > 0)   { rt = { x0: 0, y0: 0, x1: d.L, y1: c };   ln = [0, c, d.L, c]; } }
+        if (rt) libero = { w: rt.x1 - rt.x0, h: rt.y1 - rt.y0, lato: V.lato, rett: rt, linea: ln };
+      }
+      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi, libero });
     });
     return r;
   }
@@ -929,6 +940,7 @@ const NestCore = (function () {
         p(0, 'TEXT'); p(8, 'NOMI'); p(10, N(cx)); p(20, N(cy)); p(40, N(h)); p(1, pz.nome.replace(/[\r\n]/g, ' ')); p(72, 1); p(11, N(cx)); p(21, N(cy)); p(73, 2);
       }
     }
+    if (lastra.separa && lastra.libero) { const q = lastra.libero.linea; lin(q[0], q[1], q[2], q[3], 'TAGLIO'); }   // per ultima: stacca il ritaglio
     p(0, 'ENDSEC'); p(0, 'EOF');
     return o.join('\r\n') + '\r\n';
   }
@@ -1315,6 +1327,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       corpo += '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#fff" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
       if (gr.marg > 0) corpo += '<rect x="' + gr.marg + '" y="' + gr.marg + '" width="' + (l.L - 2 * gr.marg) + '" height="' + (W - 2 * gr.marg) + '" fill="none" stroke="#bbb" stroke-dasharray="6 4" stroke-width="1" vector-effect="non-scaling-stroke"/>';
     }
+    if (l.separa && l.libero) {
+      const r = l.libero.rett, q = l.libero.linea;
+      corpo += '<rect x="' + r.x0 + '" y="' + (W - r.y1) + '" width="' + (r.x1 - r.x0) + '" height="' + (r.y1 - r.y0) + '" fill="#fde9d9"/>';
+      corpo += '<line x1="' + q[0] + '" y1="' + (W - q[1]) + '" x2="' + q[2] + '" y2="' + (W - q[3]) + '" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" vector-effect="non-scaling-stroke"/>';
+    }
     const etichette = [], occupate = [];
     for (const pz of l.pezzi) {
       const p = S.parti.find(x => x.id === pz.id);
@@ -1349,6 +1366,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     return 'nesting_' + sp + '_lastra' + (i + 1) + 'di' + n + '_' + slug(l.nome) + '.dxf';
   }
 
+  function nomeRitaglio(gr, i, n, l) {
+    const sp = gr.sp ? gr.sp.replace(',', '.').replace(/[^0-9.a-z]/gi, '') + 'mm' : 'sp-ND';
+    return 'ritaglio_' + sp + '_' + fmt(l.libero.w, 1).replace(',', '.') + 'x' + fmt(l.libero.h, 1).replace(',', '.') + '_da-lastra' + (i + 1) + 'di' + n + '.dxf';
+  }
+
   function htmlRisultati(perFile) {
     let h = '', totLastre = 0;
     for (const gr of S.ris) {
@@ -1363,8 +1385,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       }
       r.lastre.forEach((l, i) => {
         const lib = l.libero, avanzo = lib ? Math.min(lib.w, lib.h) : 0;
+        const spunta = avanzo > 50 ? (perFile
+          ? (l.separa ? '<div class="piccolo" style="color:#c0392b">✂ Ritaglio separato: ' + fmt(lib.w, 1) + ' × ' + fmt(lib.h, 1) + ' mm (file ' + esc(nomeRitaglio(gr, i, n, l)) + ')</div>' : '')
+          : '<label class="piccolo" style="display:block;margin:4px 0;color:#c0392b"><input type="checkbox" class="rit" data-g="' + S.ris.indexOf(gr) + '" data-i="' + i + '"' + (l.separa ? ' checked' : '') + '> ✂ Separa il ritaglio ' + lib.lato + ' (' + fmt(lib.w, 1) + ' × ' + fmt(lib.h, 1) + ' mm): aggiunge la linea di taglio e salva il DXF del ritaglio da riusare come avanzo</label>') : '';
         h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
-          (avanzo > 50 ? ' · ritaglio libero ' + lib.lato + ' ≈ ' + fmt(lib.w) + ' × ' + fmt(lib.h) + ' mm' : '') + '</div>' +
+          (avanzo > 50 ? ' · ritaglio libero ' + lib.lato + ' ≈ ' + fmt(lib.w) + ' × ' + fmt(lib.h) + ' mm' : '') + '</div>' + spunta +
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
           (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n, l)) + '</b>') + '</div></div>';
       });
@@ -1372,14 +1397,21 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     return { html: h, totLastre };
   }
 
-  function disegnaRisultati() {
+  function disegnaRisultati(restaQui) {
     const { html, totLastre } = htmlRisultati(false);
     $('risultati').innerHTML = html;
     $('s-ris').hidden = false;
     msg('msg-ris', '', '');
-    $('s-ris').scrollIntoView({ behavior: 'smooth' });
+    if (!restaQui) $('s-ris').scrollIntoView({ behavior: 'smooth' });
     if (!totLastre) msg('msg-ris', 'errore', 'Nessun pezzo è stato disposto.');
   }
+
+  $('risultati').addEventListener('change', (ev) => {
+    const c = ev.target.closest('input.rit'); if (!c) return;
+    const l = S.ris[+c.dataset.g].ris.lastre[+c.dataset.i];
+    l.separa = c.checked;
+    disegnaRisultati(true);
+  });
 
   // ---------- salvataggio ----------
   async function salva() {
@@ -1387,7 +1419,12 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     const entPerId = {}; for (const p of S.parti) entPerId[p.id] = p.ents;
     const nomi = $('i-nomi').checked;
     const out = [];
-    for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => out.push({ nome: nomeFile(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) }));
+    for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => {
+      out.push({ nome: nomeFile(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) });
+      // ritaglio come avanzo riutilizzabile: rettangolo con l'angolo in (0,0)
+      if (l.separa && l.libero) out.push({ nome: nomeRitaglio(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra({ tipo: 'rett', L: l.libero.w, W: l.libero.h, pezzi: [] }, {}, {}) });
+    });
+    const nRit = out.filter(f => f.nome.startsWith('ritaglio_')).length;
     const rp = htmlRisultati(true);
     const css = document.querySelector('style').textContent;
     out.push({ nome: 'nesting_riepilogo.html', testo: '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Riepilogo nesting</title><style>' + css + '</style></head><body><main><h1 style="font-size:20px">Riepilogo nesting · ' + new Date().toLocaleString('it-IT') + '</h1>' + rp.html + '</main></body></html>' });
@@ -1397,7 +1434,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
         if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') await h.requestPermission({ mode: 'readwrite' });
         const dir = await h.getDirectoryHandle('NESTING', { create: true });
         for (const f of out) { const fh = await dir.getFileHandle(f.nome, { create: true }); const w = await fh.createWritable(); await w.write(f.testo); await w.close(); }
-        msg('msg-ris', 'ok', '<b>' + out.length + ' file salvati</b> nella sottocartella <b>NESTING</b> di «' + esc(S.cartelle[0].nome) + '» (' + (out.length - 1) + ' DXF delle lastre + riepilogo stampabile). Nei DXF: layer <b>TAGLIO</b> = pezzi, <b>LASTRA</b> = contorno lastra' + (nomi ? ', <b>NOMI</b> = scritte' : '') + '.');
+        msg('msg-ris', 'ok', '<b>' + out.length + ' file salvati</b> nella sottocartella <b>NESTING</b> di «' + esc(S.cartelle[0].nome) + '» (' + (out.length - 1 - nRit) + ' DXF delle lastre' + (nRit ? ' + ' + nRit + (nRit === 1 ? ' ritaglio' : ' ritagli') + ' da riusare come avanzo' : '') + ' + riepilogo stampabile). Nei DXF: layer <b>TAGLIO</b> = pezzi' + (nRit ? ' e linea che stacca il ritaglio (per ultima)' : '') + ', <b>LASTRA</b> = contorno lastra' + (nomi ? ', <b>NOMI</b> = scritte' : '') + '.');
         return;
       } catch (e) { msg('msg-ris', 'avviso', 'Non riesco a scrivere nella cartella (' + esc(e.message || e) + '): scarico i file nella cartella Download.'); }
     }
