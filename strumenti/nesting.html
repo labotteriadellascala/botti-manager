@@ -1092,7 +1092,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     for (const [sp, pp] of gg) {
       const nPz = pp.reduce((s, p) => s + p.qta, 0);
       h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>Spessore ' + esc(etichSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')</div>' +
-        '<table><thead><tr><th>Nome lastra</th><th>Misure (mm)</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
+        '<table><thead><tr><th>Nome lastra</th><th title="Come la lastra sta sul piano del laser: la prima misura va in orizzontale (X), la seconda in verticale (Y)">Misure (mm) · orizzontale × verticale</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
       lastreDi(sp).forEach((l, i) => {
         h += '<tr data-uid="' + l.uid + '"><td><input type="text" data-k="nome" value="' + esc(l.nome) + '" placeholder="' + (l.tipo === 'dxf' ? 'avanzo' : 'es. multistrato') + '" style="width:160px"></td>';
         if (l.tipo === 'rett') h += '<td><input type="number" class="mm' + (+l.L > 0 ? '' : ' vuoto') + '" min="1" data-k="L" value="' + esc(l.L) + '" placeholder="lunghezza"> × <input type="number" class="mm' + (+l.W > 0 ? '' : ' vuoto') + '" min="1" data-k="W" value="' + esc(l.W) + '" placeholder="larghezza"></td>';
@@ -1181,7 +1181,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
         if (l.tipo === 'rett') {
           let L = parseFloat(l.L), W = parseFloat(l.W);
           if (!(L > 0 && W > 0)) { errori.push('completa le misure della lastra per lo spessore <b>' + esc(etichSp(sp)) + '</b> (o toglila)'); continue; }
-          if (W > L) { const t = L; L = W; W = t; }     // lunghezza = lato lungo
+          // misure come scritte: la prima e' orizzontale (X), la seconda verticale (Y)
           defs.push({ uid: l.uid, tipo: 'rett', nome: l.nome || ('lastra ' + fmt(L) + '×' + fmt(W)), L, W, area: L * W, qta });
         } else defs.push({ uid: l.uid, tipo: 'dxf', nome: l.nome || 'avanzo', L: l.L, W: l.W, seg: l.seg, ents: l.ents, area: l.area, qta });
       }
