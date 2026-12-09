@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Nesting — La Botteria della Scala</title>
+<style>
+  :root { --verde:#2e7d32; --marrone:#795548; --blu:#1565c0; --bg:#f5f2ec; --bordo:#ddd6ca; --rosso:#b3261e; }
+  * { box-sizing:border-box; }
+  body { font-family:"Segoe UI",Arial,sans-serif; background:var(--bg); margin:0; color:#222; }
+  header { background:#fff; border-bottom:1px solid var(--bordo); padding:12px 22px; display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:20px; margin:0; }
+  header .sub { color:#777; font-size:13px; }
+  main { padding:18px 22px 60px; max-width:1500px; margin:0 auto; }
+  section { background:#fff; border:1px solid var(--bordo); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  section h2 { font-size:16px; margin:0 0 10px; }
+  .btn { border:1px solid #bbb; background:#fff; border-radius:20px; padding:8px 16px; font-size:14px; cursor:pointer; }
+  .btn:hover { background:#f2f2f2; }
+  .btn.primario { background:var(--verde); border-color:var(--verde); color:#fff; font-weight:600; }
+  .btn.primario:hover { background:#256b29; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .riga { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .nota { color:#666; font-size:13px; }
+  .avviso { background:#fff7e0; border:1px solid #e5c767; border-radius:8px; padding:8px 12px; font-size:13px; margin-top:10px; }
+  .errore { background:#fdecea; border:1px solid #e6a19b; color:var(--rosso); border-radius:8px; padding:8px 12px; font-size:13px; margin-top:10px; }
+  .ok { background:#e8f5e9; border:1px solid #9ccc9f; color:#1b5e20; border-radius:8px; padding:8px 12px; font-size:13px; margin-top:10px; }
+  table { border-collapse:collapse; width:100%; font-size:13.5px; }
+  th { text-align:left; font-weight:600; color:#555; border-bottom:2px solid var(--bordo); padding:6px 8px; white-space:nowrap; }
+  td { border-bottom:1px solid #eee; padding:5px 8px; vertical-align:middle; }
+  td.mini svg { width:90px; height:44px; display:block; }
+  input[type=number], input[type=text], select { border:1px solid #bbb; border-radius:6px; padding:5px 7px; font-size:13.5px; }
+  input.q { width:64px; } input.sp { width:70px; } input.mm { width:92px; }
+  input.vuoto { border-color:var(--rosso); background:#fff5f5; }
+  .griglia-imp { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px 22px; }
+  .griglia-imp label { display:block; font-size:13px; color:#555; margin-bottom:3px; }
+  .lastra { border:1px solid var(--bordo); border-radius:8px; padding:10px; margin:10px 0; background:#fcfbf8; page-break-inside:avoid; }
+  .lastra .tit { font-weight:600; font-size:14px; margin-bottom:6px; }
+  .lastra svg { width:100%; height:auto; display:block; background:#fff; }
+  .barra { height:8px; background:#eee; border-radius:4px; overflow:hidden; margin-top:8px; }
+  .barra > div { height:100%; width:0; background:var(--verde); transition:width .2s; }
+  .gruppo-tit { font-size:16px; font-weight:700; margin:6px 0 4px; }
+  .cifre { color:#444; font-size:13px; }
+  .piccolo { font-size:12px; color:#777; }
+  @media print {
+    header, .no-stampa { display:none !important; }
+    body { background:#fff; } section { border:none; padding:0; } main { padding:0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Nesting lastre</h1>
+    <div class="sub">La Botteria della Scala · disposizione dei pezzi DXF sulle lastre per il taglio</div>
+  </div>
+</header>
+<main>
+
+<section class="no-stampa" id="s-apri">
+  <h2>1 · Pezzi da tagliare</h2>
+  <div class="riga">
+    <button class="btn primario" id="b-apri">📂 Apri la cartella DXF del progetto</button>
+    <button class="btn" id="b-aggiungi" disabled>➕ Aggiungi un'altra cartella</button>
+    <span class="nota">È la cartella <b>DXF</b> creata dal pulsante «DXF SolidWorks» (dentro c'è anche la distinta con quantità e spessori).</span>
+  </div>
+  <input type="file" id="file-fallback" multiple accept=".dxf,.csv" hidden>
+  <div id="msg-apri"></div>
+  <div id="tab-parti" style="margin-top:12px"></div>
+</section>
+
+<section class="no-stampa" id="s-imp" hidden>
+  <h2>2 · Impostazioni di taglio</h2>
+  <div class="griglia-imp">
+    <div>
+      <label for="i-gap">Distanza minima tra i pezzi (mm)</label>
+      <input type="number" id="i-gap" class="mm" min="0" step="0.5">
+    </div>
+    <div>
+      <label for="i-marg">Margine dal bordo della lastra (mm)</label>
+      <input type="number" id="i-marg" class="mm" min="0" step="0.5">
+    </div>
+    <div>
+      <label for="i-rot">Rotazione dei pezzi (vale per tutti, salvo diversa scelta nella tabella)</label>
+      <select id="i-rot">
+        <option value="">— scegli —</option>
+        <option value="fissa">Nessuna: come nel disegno (0°)</option>
+        <option value="180">0° / 180° (rispetta la venatura)</option>
+        <option value="90">Ogni 90° (0 / 90 / 180 / 270)</option>
+        <option value="libera">Libera 0–360°</option>
+      </select>
+      <span id="w-passo" hidden> passo <input type="number" id="i-passo" class="q" min="1" max="90" step="1">°</span>
+    </div>
+    <div>
+      <label>Ottimizzazione</label>
+      <label style="color:#222"><input type="checkbox" id="i-tentativi" checked> prova più ordinamenti e tieni il migliore (più lento)</label>
+    </div>
+  </div>
+  <h2 style="margin-top:18px">Lastre per spessore</h2>
+  <div class="nota" style="margin-bottom:6px">I pezzi di spessore diverso vanno su lastre diverse. Indica la misura della lastra per ogni spessore.</div>
+  <div id="tab-gruppi"></div>
+  <div class="riga" style="margin-top:14px">
+    <button class="btn primario" id="b-calcola">▶ Calcola disposizione</button>
+    <span id="stato" class="nota"></span>
+  </div>
+  <div class="barra" id="barra" hidden><div></div></div>
+  <div id="msg-imp"></div>
+</section>
+
+<section id="s-ris" hidden>
+  <div class="riga no-stampa" style="justify-content:space-between">
+    <h2 style="margin:0">3 · Risultato</h2>
+    <div class="riga">
+      <label class="nota"><input type="checkbox" id="i-nomi"> scrivi i nomi dei pezzi nei DXF (layer NOMI)</label>
+      <button class="btn primario" id="b-salva">💾 Salva i DXF delle lastre</button>
+      <button class="btn" id="b-stampa">🖨 Stampa</button>
+    </div>
+  </div>
+  <div id="msg-ris"></div>
+  <div id="risultati"></div>
+</section>
+
+</main>
+
+<!-- ======================================================================
+     MOTORE DI NESTING (indipendente dall'interfaccia, testabile a parte)
+     ====================================================================== -->
+<script id="core">
+const NestCore = (function () {
+  'use strict';
+  const D2R = Math.PI / 180;
+
+  // ---------------- lettura DXF ----------------
+  function leggiCoppie(testo) {
+    const r = testo.split(/\r\n|\n|\r/);
+    const out = [];
+    let i = 0;
+    while (i + 1 < r.length) {
+      const c = parseInt(r[i].trim(), 10);
+      if (isNaN(c)) { i++; continue; }          // riallineamento su file sporchi
+      out.push([c, r[i + 1].trim()]);
+      i += 2;
+    }
+    return out;
+  }
+
+  function bulgeInEnt(p1, p2, b, ents) {
+    if (Math.abs(b) < 1e-9) { ents.push({ t: 'L', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }); return; }
+    const dx = p2.x - p1.x, dy = p2.y - p1.y;
+    const k = (1 - b * b) / (4 * b);
+    const cx = (p1.x + p2.x) / 2 - dy * k, cy = (p1.y + p2.y) / 2 + dx * k;
+    const r = Math.hypot(p1.x - cx, p1.y - cy);
+    const a1 = Math.atan2(p1.y - cy, p1.x - cx) / D2R, a2 = Math.atan2(p2.y - cy, p2.x - cx) / D2R;
+    if (b > 0) ents.push({ t: 'A', cx, cy, r, a0: a1, a1: a2 });
+    else ents.push({ t: 'A', cx, cy, r, a0: a2, a1: a1 });
+  }
+
+  function polyInEnt(v, chiusa, ents) {
+    for (let i = 0; i + 1 < v.length; i++) bulgeInEnt(v[i], v[i + 1], v[i].b || 0, ents);
+    if (chiusa && v.length > 2) bulgeInEnt(v[v.length - 1], v[0], v[v.length - 1].b || 0, ents);
+  }
+
+  function puntiInLinee(p, ents) {
+    for (let i = 0; i + 1 < p.length; i++) ents.push({ t: 'L', x1: p[i][0], y1: p[i][1], x2: p[i + 1][0], y2: p[i + 1][1] });
+  }
+
+  function deBoor(k, x, t, c, p) {
+    const d = [];
+    for (let j = 0; j <= p; j++) d.push(c[j + k - p].slice());
+    for (let r = 1; r <= p; r++) {
+      for (let j = p; j >= r; j--) {
+        const den = t[j + 1 + k - r] - t[j + k - p];
+        const a = den === 0 ? 0 : (x - t[j + k - p]) / den;
+        for (let q = 0; q < 3; q++) d[j][q] = (1 - a) * d[j - 1][q] + a * d[j][q];
+      }
+    }
+    return [d[p][0] / d[p][2], d[p][1] / d[p][2]];
+  }
+
+  function splinePunti(cod) {
+    let deg = 3; const knots = [], ctrl = [], w = [], fit = [];
+    for (const [c, v] of cod) {
+      const f = parseFloat(v);
+      if (c === 71) deg = parseInt(v, 10);
+      else if (c === 40) knots.push(f);
+      else if (c === 41) w.push(f);
+      else if (c === 10) ctrl.push([f, 0]);
+      else if (c === 20 && ctrl.length) ctrl[ctrl.length - 1][1] = f;
+      else if (c === 11) fit.push([f, 0]);
+      else if (c === 21 && fit.length) fit[fit.length - 1][1] = f;
+    }
+    const n = ctrl.length;
+    if (n > deg && knots.length === n + deg + 1) {
+      const h = ctrl.map((P, i) => { const wt = (w.length === n ? w[i] : 1); return [P[0] * wt, P[1] * wt, wt]; });
+      const u0 = knots[deg], u1 = knots[n];
+      const N = Math.max(60, n * 16), pts = [];
+      for (let s = 0; s <= N; s++) {
+        const u = u0 + (u1 - u0) * s / N;
+        let k = deg; while (k < n - 1 && u >= knots[k + 1]) k++;
+        pts.push(deBoor(k, u, knots, h, deg));
+      }
+      return pts;
+    }
+    return fit.length >= 2 ? fit : ctrl;
+  }
+
+  function parseDxf(testo) {
+    const cp = leggiCoppie(testo);
+    let sez = '', cur = null, unita = 4;
+    const grezzi = [];
+    for (let i = 0; i < cp.length; i++) {
+      const [c, v] = cp[i];
+      if (c === 0) {
+        if (v === 'SECTION' || v === 'ENDSEC' || v === 'EOF') { sez = (v === 'SECTION') ? '?' : ''; cur = null; continue; }
+        if (sez === 'ENTITIES') { cur = { tipo: v, cod: [] }; grezzi.push(cur); } else cur = null;
+        continue;
+      }
+      if (sez === '?' && c === 2) { sez = v; continue; }
+      if (sez === 'HEADER' && c === 9 && v === '$INSUNITS' && cp[i + 1] && cp[i + 1][0] === 70) unita = parseInt(cp[i + 1][1], 10);
+      if (cur) cur.cod.push([c, v]);
+    }
+    const scala = ({ 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 })[unita] || 1;
+    const ents = [], avvisi = [];
+    const ignora = new Set(['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'HATCH', 'ATTRIB', 'ATTDEF', 'LEADER', 'SOLID', 'SEQEND', 'VERTEX', 'VIEWPORT']);
+    let i = 0;
+    while (i < grezzi.length) {
+      const g = grezzi[i];
+      const num = (c) => { const p = g.cod.find(x => x[0] === c); return p ? parseFloat(p[1]) : NaN; };
+      switch (g.tipo) {
+        case 'LINE': ents.push({ t: 'L', x1: num(10), y1: num(20), x2: num(11), y2: num(21) }); break;
+        case 'CIRCLE': ents.push({ t: 'C', cx: num(10), cy: num(20), r: num(40) }); break;
+        case 'ARC': ents.push({ t: 'A', cx: num(10), cy: num(20), r: num(40), a0: num(50), a1: num(51) }); break;
+        case 'LWPOLYLINE': {
+          const v = []; let fl = 0;
+          for (const [c, val] of g.cod) {
+            if (c === 70) fl = parseInt(val, 10);
+            else if (c === 10) v.push({ x: parseFloat(val), y: 0, b: 0 });
+            else if (c === 20 && v.length) v[v.length - 1].y = parseFloat(val);
+            else if (c === 42 && v.length) v[v.length - 1].b = parseFloat(val);
+          }
+          polyInEnt(v, fl & 1, ents); break;
+        }
+        case 'POLYLINE': {
+          const fl = num(70) | 0; const v = [];
+          i++;
+          while (i < grezzi.length && grezzi[i].tipo !== 'SEQEND') {
+            const gv = grezzi[i];
+            if (gv.tipo === 'VERTEX') {
+              const n2 = (c) => { const p = gv.cod.find(x => x[0] === c); return p ? parseFloat(p[1]) : NaN; };
+              const vf = n2(70) | 0;
+              if (!(vf & 16)) v.push({ x: n2(10), y: n2(20), b: n2(42) || 0 });
+            }
+            i++;
+          }
+          polyInEnt(v, fl & 1, ents); break;
+        }
+        case 'SPLINE': puntiInLinee(splinePunti(g.cod), ents); break;
+        case 'ELLIPSE': {
+          const cx = num(10), cy = num(20), mx = num(11), my = num(21), ra = num(40);
+          let t0 = num(41), t1 = num(42);
+          if (isNaN(t0)) t0 = 0; if (isNaN(t1)) t1 = 2 * Math.PI;
+          if (t1 <= t0) t1 += 2 * Math.PI;
+          const a = Math.hypot(mx, my), rot = Math.atan2(my, mx), b = a * ra;
+          const N = Math.max(24, Math.ceil((t1 - t0) / (2 * Math.PI) * 120)), p = [];
+          for (let s = 0; s <= N; s++) {
+            const t = t0 + (t1 - t0) * s / N;
+            p.push([cx + a * Math.cos(t) * Math.cos(rot) - b * Math.sin(t) * Math.sin(rot),
+                    cy + a * Math.cos(t) * Math.sin(rot) + b * Math.sin(t) * Math.cos(rot)]);
+          }
+          puntiInLinee(p, ents); break;
+        }
+        case 'INSERT': avvisi.push('contiene blocchi (INSERT) non supportati: esplodili nel CAD'); break;
+        default: if (!ignora.has(g.tipo)) avvisi.push('entità ' + g.tipo + ' ignorata');
+      }
+      i++;
+    }
+    // scala unità -> mm, scarta entità non valide
+    const ok = [];
+    for (const e of ents) {
+      if (e.t === 'L') { if ([e.x1, e.y1, e.x2, e.y2].some(isNaN)) continue; e.x1 *= scala; e.y1 *= scala; e.x2 *= scala; e.y2 *= scala; }
+      else { if ([e.cx, e.cy, e.r].some(isNaN) || e.r <= 0) continue; e.cx *= scala; e.cy *= scala; e.r *= scala; if (e.t === 'A' && (isNaN(e.a0) || isNaN(e.a1))) continue; }
+      ok.push(e);
+    }
+    return { ents: ok, avvisi: [...new Set(avvisi)] };
+  }
+
+  // ---------------- geometria ----------------
+  function ampiezzaArco(a0, a1) { let s = a1 - a0; while (s <= 1e-9) s += 360; while (s > 360 + 1e-9) s -= 360; return s; }
+
+  function estremiEnt(e) {
+    if (e.t === 'L') return [[e.x1, e.y1], [e.x2, e.y2]];
+    if (e.t === 'A') return [[e.cx + e.r * Math.cos(e.a0 * D2R), e.cy + e.r * Math.sin(e.a0 * D2R)],
+                             [e.cx + e.r * Math.cos(e.a1 * D2R), e.cy + e.r * Math.sin(e.a1 * D2R)]];
+    return null;
+  }
+
+  // entità -> segmenti (archi campionati con errore di corda <= tol mm).
+  // Gli estremi che distano meno di 0,02 mm vengono "saldati" sullo stesso punto:
+  // i micro-varchi da arrotondamento romperebbero il riempimento pari/dispari.
+  function segmenta(ents, tol) {
+    const est = ents.map(estremiEnt), punti = [];
+    est.forEach(p => { if (p) punti.push(p[0], p[1]); });
+    if (punti.length <= 6000) {
+      const rap = punti.map(p => p);
+      for (let i = 0; i < punti.length; i++) {
+        if (rap[i] !== punti[i]) continue;
+        for (let j = i + 1; j < punti.length; j++) {
+          if (rap[j] === punti[j] && Math.abs(punti[j][0] - punti[i][0]) < 0.02 && Math.abs(punti[j][1] - punti[i][1]) < 0.02) rap[j] = punti[i];
+        }
+      }
+      let k = 0; est.forEach(p => { if (p) { p[0] = rap[k++]; p[1] = rap[k++]; } });
+    }
+    const o = [];
+    ents.forEach((e, ie) => {
+      const ee = est[ie];
+      if (e.t === 'L') { o.push(ee[0][0], ee[0][1], ee[1][0], ee[1][1]); return; }
+      const sw = e.t === 'C' ? 360 : ampiezzaArco(e.a0, e.a1);
+      const a0 = e.t === 'C' ? 0 : e.a0;
+      const passo = e.r > tol ? 2 * Math.acos(1 - tol / e.r) : Math.PI / 2;
+      const n = Math.max(e.t === 'C' ? 12 : 2, Math.ceil(sw * D2R / passo));
+      let px, py;
+      if (ee) { px = ee[0][0]; py = ee[0][1]; } else { px = e.cx + e.r; py = e.cy; }
+      const x0 = px, y0 = py;
+      for (let k = 1; k <= n; k++) {
+        let qx, qy;
+        if (k === n) { if (ee) { qx = ee[1][0]; qy = ee[1][1]; } else { qx = x0; qy = y0; } }
+        else { const a = (a0 + sw * k / n) * D2R; qx = e.cx + e.r * Math.cos(a); qy = e.cy + e.r * Math.sin(a); }
+        o.push(px, py, qx, qy); px = qx; py = qy;
+      }
+    });
+    return Float64Array.from(o);
+  }
+
+  function ingombro(seg) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < seg.length; i += 2) {
+      const x = seg[i], y = seg[i + 1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+  }
+
+  function unisciIntervalli(iv) {
+    iv.sort((a, b) => a[0] - b[0]);
+    const m = [];
+    for (const v of iv) {
+      if (m.length && v[0] <= m[m.length - 1][1] + 1) { if (v[1] > m[m.length - 1][1]) m[m.length - 1][1] = v[1]; }
+      else m.push([v[0], v[1]]);
+    }
+    return m;
+  }
+
+  // Rasterizza il pezzo ruotato di "ang" gradi. Righe = celle lungo X (lunghezza lastra),
+  // in ogni riga gli intervalli di celle Y occupati (riempimento pari/dispari: i fori restano liberi).
+  function rasterizza(seg, ang, res) {
+    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R);
+    const n = seg.length, r = new Float64Array(n);
+    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    for (let i = 0; i < n; i += 2) {
+      const x = seg[i] * c - seg[i + 1] * s, y = seg[i] * s + seg[i + 1] * c;
+      r[i] = x; r[i + 1] = y;
+      if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
+    }
+    for (let i = 0; i < n; i += 2) { r[i] -= minx; r[i + 1] -= miny; }
+    const W = maxx - minx;
+    const nr = Math.max(1, Math.ceil(W / res - 1e-9));
+    // (1) bordo: ogni cella attraversata dal contorno e' occupata
+    // (2) interno: scansione pari/dispari al centro di ogni riga
+    // insieme garantiscono che NESSUN punto del pezzo cada fuori dal raster.
+    const ivRiga = Array.from({ length: nr }, () => []);
+    const centri = Array.from({ length: nr }, () => []);
+    const cella = (y) => Math.max(0, Math.floor(y / res));
+    for (let i = 0; i < n; i += 4) {
+      const x1 = r[i], y1 = r[i + 1], x2 = r[i + 2], y2 = r[i + 3];
+      const xa = Math.min(x1, x2), xb = Math.max(x1, x2);
+      const r0 = Math.min(nr - 1, Math.floor(xa / res)), r1 = Math.min(nr - 1, Math.floor(xb / res));
+      for (let rr = r0; rr <= r1; rr++) {
+        let ya, yb;
+        if (xb - xa < 1e-12) { ya = y1; yb = y2; }
+        else {
+          const ca = Math.max(xa, rr * res), cb = Math.min(xb, (rr + 1) * res);
+          ya = y1 + (ca - x1) / (x2 - x1) * (y2 - y1); yb = y1 + (cb - x1) / (x2 - x1) * (y2 - y1);
+        }
+        ivRiga[rr].push([cella(Math.min(ya, yb)), cella(Math.max(ya, yb))]);
+        const xs = (rr + 0.5) * res;           // incrocio con la linea centrale della riga
+        if (xb - xa >= 1e-12 && xs >= xa && xs < xb) centri[rr].push(y1 + (xs - x1) / (x2 - x1) * (y2 - y1));
+      }
+    }
+    const rowStart = new Int32Array(nr + 1), s0 = [], s1 = [];
+    let area = 0, nc = 1;
+    for (let rr = 0; rr < nr; rr++) {
+      rowStart[rr] = s0.length;
+      const iv = ivRiga[rr], ys = centri[rr].sort((a, b) => a - b);
+      for (let j = 0; j + 1 < ys.length; j += 2) {
+        iv.push([cella(ys[j]), cella(ys[j + 1])]);
+        area += (ys[j + 1] - ys[j]) * res;
+      }
+      for (const v of unisciIntervalli(iv)) { s0.push(v[0]); s1.push(v[1]); if (v[1] + 1 > nc) nc = v[1] + 1; }
+    }
+    rowStart[nr] = s0.length;
+    return { ang, nr, nc, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1), area, minx, miny };
+  }
+
+  // allarga il raster di d celle (disco): garantisce la distanza tra i pezzi
+  function dilata(ras, d) {
+    const rows = ras.nr + 2 * d, liste = Array.from({ length: rows }, () => []);
+    const hw = []; for (let dr = -d; dr <= d; dr++) hw.push(Math.floor(Math.sqrt(d * d - dr * dr)));
+    for (let rr = 0; rr < ras.nr; rr++) {
+      for (let k = ras.rowStart[rr]; k < ras.rowStart[rr + 1]; k++) {
+        for (let dr = -d; dr <= d; dr++) { const h = hw[dr + d]; liste[rr + dr + d].push([ras.s0[k] - h, ras.s1[k] + h]); }
+      }
+    }
+    const rowStart = new Int32Array(rows + 1), s0 = [], s1 = [];
+    for (let rr = 0; rr < rows; rr++) {
+      rowStart[rr] = s0.length;
+      for (const v of unisciIntervalli(liste[rr])) { s0.push(v[0]); s1.push(v[1]); }
+    }
+    rowStart[rows] = s0.length;
+    return { off: -d, n: rows, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1) };
+  }
+
+  // ---------------- lastra (griglia di occupazione) ----------------
+  function nuovaLastra(L, W, res, margine) {
+    const Lc = Math.floor(L / res + 1e-9), Wc = Math.floor(W / res + 1e-9);
+    const sh = { L, W, res, Lc, Wc, occ: new Uint8Array(Lc * Wc), free: new Uint16Array(Lc * Wc), occR: new Uint16Array(Lc * Wc), pezzi: [], minR: new Map() };
+    const m = Math.ceil(margine / res - 1e-9);
+    if (m > 0) {
+      for (let rr = 0; rr < Lc; rr++) {
+        const base = rr * Wc;
+        if (rr < m || rr >= Lc - m) sh.occ.fill(1, base, base + Wc);
+        else { sh.occ.fill(1, base, base + Math.min(m, Wc)); sh.occ.fill(1, base + Math.max(0, Wc - m), base + Wc); }
+      }
+    }
+    for (let rr = 0; rr < Lc; rr++) ricalcolaRiga(sh, rr);
+    return sh;
+  }
+
+  function ricalcolaRiga(sh, rr) {
+    const Wc = sh.Wc, base = rr * Wc, occ = sh.occ, fr = sh.free, oc = sh.occR;
+    let f = 0, o = 0;
+    for (let c = Wc - 1; c >= 0; c--) {
+      if (occ[base + c]) { o++; f = 0; } else { f++; o = 0; }
+      fr[base + c] = f; oc[base + c] = o;
+    }
+  }
+
+  // prima posizione libera (minima lungo la lunghezza, poi lungo la larghezza)
+  function cerca(sh, ras, startR) {
+    const { nr, nc, rowStart, s0, s1 } = ras, Wc = sh.Wc, fr = sh.free, oc = sh.occR;
+    const maxR = sh.Lc - nr, maxC = Wc - nc;
+    for (let R = startR; R <= maxR; R++) {
+      let C = 0;
+      while (C <= maxC) {
+        let salto = -1;
+        esterno:
+        for (let pr = 0; pr < nr; pr++) {
+          const base = (R + pr) * Wc + C;
+          for (let k = rowStart[pr]; k < rowStart[pr + 1]; k++) {
+            const idx = base + s0[k], f = fr[idx];
+            if (f < s1[k] - s0[k] + 1) { salto = f + oc[idx + f]; break esterno; }
+          }
+        }
+        if (salto < 0) return { R, C };
+        C += salto;
+      }
+    }
+    return null;
+  }
+
+  function piazza(sh, ras, R, C) {
+    const dl = ras.dil, Wc = sh.Wc;
+    for (let i = 0; i < dl.n; i++) {
+      const rr = R + i + dl.off;
+      if (rr < 0 || rr >= sh.Lc) continue;
+      const base = rr * Wc;
+      for (let k = dl.rowStart[i]; k < dl.rowStart[i + 1]; k++) {
+        const a = Math.max(0, C + dl.s0[k]), b = Math.min(Wc - 1, C + dl.s1[k]);
+        if (b >= a) sh.occ.fill(1, base + a, base + b + 1);
+      }
+      ricalcolaRiga(sh, rr);
+    }
+  }
+
+  // ---------------- nesting ----------------
+  // cede il controllo al browser (per aggiornare la barra) al massimo ogni 120 ms.
+  // MessageChannel invece di setTimeout: Chrome rallenta i setTimeout a 1 s nelle schede in secondo piano.
+  let ultimaPausa = 0;
+  const ora = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const pausa = () => {
+    if (ora() - ultimaPausa < 120) return null;
+    return new Promise(r => {
+      if (typeof MessageChannel !== 'undefined') { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); ultimaPausa = ora(); r(); }; ch.port2.postMessage(0); }
+      else setTimeout(() => { ultimaPausa = ora(); r(); }, 0);
+    });
+  };
+
+  // cfg: {L, W, gap, margine, res, strategie:[...]}
+  // tipi: [{id, nome, seg, qta, angoli:[...]}]
+  async function nest(cfg, tipi, onProg) {
+    const res = cfg.res, d = Math.ceil(cfg.gap / res - 1e-9) + 1;
+    const cache = new Map();
+    const rasDi = (t, ang) => {
+      const key = t.id + '|' + ang;
+      let r = cache.get(key);
+      if (!r) { r = rasterizza(t.seg, ang, res); r.dil = dilata(r, d); cache.set(key, r); }
+      return r;
+    };
+    const misura = (t, strat) => {
+      const r0 = rasDi(t, t.angoli[0]), bb = ingombro(t.seg);
+      if (strat === 'lunghezza') return Math.max(bb.w, bb.h) * 1e6 + r0.area;
+      if (strat === 'larghezza') return Math.min(bb.w, bb.h) * 1e6 + r0.area;
+      if (strat === 'ingombro') return bb.w * bb.h;
+      return r0.area;
+    };
+    const strategie = cfg.strategie && cfg.strategie.length ? cfg.strategie : ['area'];
+    let migliore = null;
+    for (let si = 0; si < strategie.length; si++) {
+      const ordinati = tipi.filter(t => t.qta > 0).slice().sort((a, b) => misura(b, strategie[si]) - misura(a, strategie[si]));
+      const istanze = []; for (const t of ordinati) for (let q = 0; q < t.qta; q++) istanze.push(t);
+      const lastre = [], nonPiazzati = [];
+      for (let ii = 0; ii < istanze.length; ii++) {
+        const t = istanze[ii];
+        let fatto = false;
+        for (const sh of lastre) if (provaSu(sh, t)) { fatto = true; break; }
+        if (!fatto) {
+          const sh = nuovaLastra(cfg.L, cfg.W, res, cfg.margine);
+          if (provaSu(sh, t)) lastre.push(sh);
+          else nonPiazzati.push(t.nome);
+        }
+        const pz = pausa();
+        if (pz) { if (onProg) onProg(si + 1, strategie.length, ii + 1, istanze.length); await pz; }
+      }
+      const ris = {
+        strategia: strategie[si], nonPiazzati,
+        lastre: lastre.map(sh => {
+          let usata = 0, area = 0;
+          const pezzi = sh.pezzi.map(p => {
+            usata = Math.max(usata, (p.R + p.ras.nr) * res);
+            area += p.ras.area;
+            return { id: p.t.id, nome: p.t.nome, ang: p.ang, tx: p.R * res - p.ras.minx, ty: p.C * res - p.ras.miny,
+                     bx: p.R * res, by: p.C * res, bw: p.ras.nr * res, bh: p.ras.nc * res };
+          });
+          return { L: sh.L, W: sh.W, pezzi, usata: Math.min(sh.L, usata), area, utilizzo: area / (sh.L * sh.W) };
+        })
+      };
+      if (!migliore || meglio(ris, migliore)) migliore = ris;
+    }
+    return migliore;
+
+    function provaSu(sh, t) {
+      let best = null;
+      for (const ang of t.angoli) {
+        const r = rasDi(t, ang);
+        if (r.nr > sh.Lc || r.nc > sh.Wc) continue;
+        const key = t.id + '|' + ang, start = sh.minR.has(key) ? sh.minR.get(key) : 0;
+        if (start === Infinity) continue;
+        const pos = cerca(sh, r, start);
+        if (!pos) { sh.minR.set(key, Infinity); continue; }
+        sh.minR.set(key, pos.R);
+        const punteggio = (pos.R + r.nr) * 1e6 + (pos.C + r.nc);
+        if (!best || punteggio < best.punteggio) best = { punteggio, ang, r, pos };
+      }
+      if (!best) return false;
+      piazza(sh, best.r, best.pos.R, best.pos.C);
+      sh.pezzi.push({ t, ang: best.ang, R: best.pos.R, C: best.pos.C, ras: best.r });
+      return true;
+    }
+  }
+
+  function meglio(a, b) {
+    if (a.nonPiazzati.length !== b.nonPiazzati.length) return a.nonPiazzati.length < b.nonPiazzati.length;
+    if (a.lastre.length !== b.lastre.length) return a.lastre.length < b.lastre.length;
+    const ua = a.lastre.length ? a.lastre[a.lastre.length - 1].usata : 0, ub = b.lastre.length ? b.lastre[b.lastre.length - 1].usata : 0;
+    return ua < ub - 1e-6;
+  }
+
+  // ---------------- trasformazioni e scrittura DXF ----------------
+  function trasformaEnt(e, ang, tx, ty) {
+    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R);
+    const P = (x, y) => [x * c - y * s + tx, x * s + y * c + ty];
+    if (e.t === 'L') { const a = P(e.x1, e.y1), b = P(e.x2, e.y2); return { t: 'L', x1: a[0], y1: a[1], x2: b[0], y2: b[1] }; }
+    const q = P(e.cx, e.cy);
+    if (e.t === 'C') return { t: 'C', cx: q[0], cy: q[1], r: e.r };
+    return { t: 'A', cx: q[0], cy: q[1], r: e.r, a0: e.a0 + ang, a1: e.a1 + ang };
+  }
+
+  function trasformaSeg(seg, ang, tx, ty) {
+    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R), o = new Float64Array(seg.length);
+    for (let i = 0; i < seg.length; i += 2) { o[i] = seg[i] * c - seg[i + 1] * s + tx; o[i + 1] = seg[i] * s + seg[i + 1] * c + ty; }
+    return o;
+  }
+
+  const N = (v) => (Math.round(v * 10000) / 10000).toString();
+  const norm360 = (a) => { a = a % 360; if (a < 0) a += 360; return a; };
+
+  // lastra: {L, W, pezzi:[{id, nome, ang, tx, ty, bx, by, bw, bh}]}; entPerId: id -> ents
+  function scriviDxfLastra(lastra, entPerId, opz) {
+    const o = [];
+    const p = (c, v) => { o.push(String(c)); o.push(String(v)); };
+    p(0, 'SECTION'); p(2, 'HEADER');
+    p(9, '$ACADVER'); p(1, 'AC1009');
+    p(9, '$INSUNITS'); p(70, 4);
+    p(9, '$EXTMIN'); p(10, 0); p(20, 0);
+    p(9, '$EXTMAX'); p(10, N(lastra.L)); p(20, N(lastra.W));
+    p(0, 'ENDSEC');
+    p(0, 'SECTION'); p(2, 'TABLES');
+    p(0, 'TABLE'); p(2, 'LTYPE'); p(70, 1);
+    p(0, 'LTYPE'); p(2, 'CONTINUOUS'); p(70, 0); p(3, 'Solid line'); p(72, 65); p(73, 0); p(40, 0);
+    p(0, 'ENDTAB');
+    const layer = [['0', 7], ['TAGLIO', 7], ['LASTRA', 8], ['NOMI', 3]];
+    p(0, 'TABLE'); p(2, 'LAYER'); p(70, layer.length);
+    for (const [n, col] of layer) { p(0, 'LAYER'); p(2, n); p(70, 0); p(62, col); p(6, 'CONTINUOUS'); }
+    p(0, 'ENDTAB');
+    p(0, 'ENDSEC');
+    p(0, 'SECTION'); p(2, 'ENTITIES');
+    const lin = (x1, y1, x2, y2, lay) => { p(0, 'LINE'); p(8, lay); p(10, N(x1)); p(20, N(y1)); p(11, N(x2)); p(21, N(y2)); };
+    // contorno lastra
+    lin(0, 0, lastra.L, 0, 'LASTRA'); lin(lastra.L, 0, lastra.L, lastra.W, 'LASTRA');
+    lin(lastra.L, lastra.W, 0, lastra.W, 'LASTRA'); lin(0, lastra.W, 0, 0, 'LASTRA');
+    for (const pz of lastra.pezzi) {
+      for (const e of entPerId[pz.id]) {
+        const t = trasformaEnt(e, pz.ang, pz.tx, pz.ty);
+        if (t.t === 'L') lin(t.x1, t.y1, t.x2, t.y2, 'TAGLIO');
+        else if (t.t === 'C') { p(0, 'CIRCLE'); p(8, 'TAGLIO'); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); }
+        else { p(0, 'ARC'); p(8, 'TAGLIO'); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); p(50, N(norm360(t.a0))); p(51, N(norm360(t.a1))); }
+      }
+      if (opz && opz.nomi) {
+        const h = Math.max(4, Math.min(25, Math.min(pz.bw, pz.bh) * 0.25));
+        const cx = pz.bx + pz.bw / 2, cy = pz.by + pz.bh / 2;
+        p(0, 'TEXT'); p(8, 'NOMI'); p(10, N(cx)); p(20, N(cy)); p(40, N(h)); p(1, pz.nome.replace(/[\r\n]/g, ' ')); p(72, 1); p(11, N(cx)); p(21, N(cy)); p(73, 2);
+      }
+    }
+    p(0, 'ENDSEC'); p(0, 'EOF');
+    return o.join('\r\n') + '\r\n';
+  }
+
+  function angoliDa(modo, passo) {
+    if (modo === 'fissa') return [0];
+    if (modo === '180') return [0, 180];
+    if (modo === '90') return [0, 90, 180, 270];
+    if (modo === 'libera') { const st = Math.max(1, Math.min(90, passo || 15)); const a = []; for (let x = 0; x < 360 - 1e-9; x += st) a.push(Math.round(x * 1000) / 1000); return a; }
+    return null;
+  }
+
+  // ricompone i segmenti in anelli chiusi (per colorare il pezzo pieno nell'anteprima)
+  function anelli(seg) {
+    const k = (x, y) => Math.round(x * 100) + ',' + Math.round(y * 100);
+    const da = new Map(), usato = new Uint8Array(seg.length / 4);
+    for (let i = 0; i < seg.length; i += 4) {
+      for (const kk of [k(seg[i], seg[i + 1]), k(seg[i + 2], seg[i + 3])]) { if (!da.has(kk)) da.set(kk, []); da.get(kk).push(i / 4); }
+    }
+    const out = [];
+    for (let s = 0; s < usato.length; s++) {
+      if (usato[s]) continue;
+      usato[s] = 1;
+      const pts = [[seg[s * 4], seg[s * 4 + 1]], [seg[s * 4 + 2], seg[s * 4 + 3]]];
+      let cur = k(seg[s * 4 + 2], seg[s * 4 + 3]);
+      for (;;) {
+        const cand = (da.get(cur) || []).find(j => !usato[j]);
+        if (cand === undefined) break;
+        usato[cand] = 1;
+        const j = cand * 4, ka = k(seg[j], seg[j + 1]);
+        const nx = ka === cur ? [seg[j + 2], seg[j + 3]] : [seg[j], seg[j + 1]];
+        pts.push(nx); cur = k(nx[0], nx[1]);
+      }
+      out.push(pts);
+    }
+    return out;
+  }
+
+  return { parseDxf, segmenta, ingombro, rasterizza, dilata, nest, scriviDxfLastra, trasformaSeg, angoliDa, anelli };
+})();
+if (typeof module !== 'undefined') module.exports = NestCore;
+</script>
+
+<!-- ======================================================================
+     INTERFACCIA
+     ====================================================================== -->
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fmt = (v, d) => Number(v).toLocaleString('it-IT', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+  const S = { cartelle: [], parti: [], ris: null, prossimoId: 1 };
+  const LS = {
+    get(k) { try { return JSON.parse(localStorage.getItem('nesting.' + k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem('nesting.' + k, JSON.stringify(v)); } catch (e) { } }
+  };
+  const ETICH_ROT = { '': 'come sopra', fissa: 'fissa 0°', '180': '0°/180°', '90': 'ogni 90°', libera: 'libera' };
+
+  function msg(dove, tipo, html) { $(dove).innerHTML = html ? '<div class="' + tipo + '">' + html + '</div>' : ''; }
+
+  // ---------- apertura cartelle ----------
+  async function apriCartella(aggiungi) {
+    if (!window.showDirectoryPicker) { $('file-fallback').dataset.aggiungi = aggiungi ? '1' : ''; $('file-fallback').click(); return; }
+    let h;
+    try { h = await window.showDirectoryPicker({ id: 'nesting-dxf', mode: 'readwrite' }); }
+    catch (e) {
+      if (e && e.name === 'AbortError') return;      // annullato dall'utente
+      // cartella non apribile da qui: scelta dei file a mano (i DXF delle lastre finiranno in Download)
+      $('file-fallback').dataset.aggiungi = aggiungi ? '1' : ''; $('file-fallback').click(); return;
+    }
+    const files = []; let csv = null;
+    for await (const [nome, fh] of h.entries()) {
+      if (fh.kind !== 'file') continue;
+      const low = nome.toLowerCase();
+      if (low.endsWith('.dxf')) files.push({ nome, testo: await (await fh.getFile()).text() });
+      else if (low === 'distinta-nesting.csv') csv = await (await fh.getFile()).text();
+    }
+    if (!aggiungi) { S.cartelle = []; S.parti = []; }
+    S.cartelle.push({ nome: h.name, handle: h });
+    caricaParti(files, csv, h.name);
+  }
+
+  $('file-fallback').addEventListener('change', async (ev) => {
+    const files = []; let csv = null;
+    for (const f of ev.target.files) {
+      const low = f.name.toLowerCase();
+      if (low.endsWith('.dxf')) files.push({ nome: f.name, testo: await f.text() });
+      else if (low.endsWith('.csv')) csv = await f.text();
+    }
+    if (!ev.target.dataset.aggiungi) { S.cartelle = []; S.parti = []; }
+    S.cartelle.push({ nome: 'file scelti', handle: null });
+    ev.target.value = '';
+    caricaParti(files, csv, 'file scelti');
+  });
+
+  function caricaParti(files, csv, cartella) {
+    const distinta = {};
+    if (csv) {
+      for (const riga of csv.split(/\r?\n/).slice(1)) {
+        const c = riga.split(';'); if (c.length < 2 || !c[0].trim()) continue;
+        distinta[c[0].trim().toLowerCase()] = { q: parseInt(c[1], 10), sp: (c[2] || '').trim() };
+      }
+    }
+    const avvisi = [];
+    let aggiunti = 0;
+    files.sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
+    for (const f of files) {
+      if (/^nesting_/i.test(f.nome)) continue;     // file di uscita di un nesting precedente
+      const base = f.nome.replace(/\.dxf$/i, '');
+      const pr = NestCore.parseDxf(f.testo);
+      if (!pr.ents.length) { avvisi.push('<b>' + esc(base) + '</b>: nessuna geometria utile, saltato'); continue; }
+      for (const a of pr.avvisi) avvisi.push('<b>' + esc(base) + '</b>: ' + esc(a));
+      const seg = NestCore.segmenta(pr.ents, 0.05);
+      const bb = NestCore.ingombro(seg);
+      const info = distinta[base.toLowerCase()];
+      const nomeVis = S.parti.some(p => p.nome === base) ? cartella + ' / ' + base : base;
+      S.parti.push({ id: S.prossimoId++, nome: nomeVis, ents: pr.ents, seg, w: bb.w, h: bb.h,
+        qta: info && info.q > 0 ? info.q : 1, spessore: info && info.sp ? info.sp.replace('.', ',') : '', rot: '', incl: true, daDistinta: !!info });
+      aggiunti++;
+    }
+    const conDistinta = !!csv;
+    let testo = '<b>' + aggiunti + ' pezzi</b> letti dalla cartella «' + esc(cartella) + '».';
+    if (!conDistinta) testo += ' <br>Non ho trovato <b>distinta-nesting.csv</b>: quantità messe a 1 e spessori da indicare a mano (rigenerando i DXF col pulsante «DXF SolidWorks» li avrai automatici).';
+    msg('msg-apri', conDistinta ? 'ok' : 'avviso', testo + (avvisi.length ? '<br>' + avvisi.join('<br>') : ''));
+    $('b-aggiungi').disabled = false;
+    S.ris = null; $('s-ris').hidden = true;
+    disegnaTabella(); disegnaGruppi(); caricaPreferenze();
+    $('s-imp').hidden = S.parti.length === 0;
+  }
+
+  // ---------- tabella pezzi ----------
+  function miniSvg(p) {
+    const m = Math.max(p.w, p.h) * 0.05 + 0.5, bb = NestCore.ingombro(p.seg);
+    let d = '';
+    for (let i = 0; i < p.seg.length; i += 4) d += 'M' + p.seg[i].toFixed(1) + ' ' + (-p.seg[i + 1]).toFixed(1) + 'L' + p.seg[i + 2].toFixed(1) + ' ' + (-p.seg[i + 3]).toFixed(1);
+    return '<svg viewBox="' + (bb.x0 - m).toFixed(1) + ' ' + (-bb.y1 - m).toFixed(1) + ' ' + (bb.w + 2 * m).toFixed(1) + ' ' + (bb.h + 2 * m).toFixed(1) + '" preserveAspectRatio="xMidYMid meet"><path d="' + d + '" fill="none" stroke="#333" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>';
+  }
+
+  function disegnaTabella() {
+    if (!S.parti.length) { $('tab-parti').innerHTML = ''; return; }
+    let h = '<table><thead><tr><th></th><th></th><th>Pezzo</th><th>Q.tà</th><th>Spessore (mm)</th><th>Ingombro (mm)</th><th>Rotazione</th></tr></thead><tbody>';
+    for (const p of S.parti) {
+      h += '<tr data-id="' + p.id + '"' + (p.incl ? '' : ' style="opacity:.45"') + '>' +
+        '<td><input type="checkbox" data-k="incl"' + (p.incl ? ' checked' : '') + ' title="Includi nel nesting"></td>' +
+        '<td class="mini">' + miniSvg(p) + '</td>' +
+        '<td><b>' + numero(p.id) + '</b> &nbsp;' + esc(p.nome) + '</td>' +
+        '<td><input type="number" class="q" min="0" step="1" data-k="qta" value="' + p.qta + '"></td>' +
+        '<td><input type="text" class="sp' + (p.spessore ? '' : ' vuoto') + '" data-k="spessore" value="' + esc(p.spessore) + '" placeholder="es. 19"></td>' +
+        '<td>' + fmt(p.w, 1) + ' × ' + fmt(p.h, 1) + '</td>' +
+        '<td><select data-k="rot">' + Object.keys(ETICH_ROT).map(k => '<option value="' + k + '"' + (p.rot === k ? ' selected' : '') + '>' + ETICH_ROT[k] + '</option>').join('') + '</select></td>' +
+        '</tr>';
+    }
+    h += '</tbody></table>';
+    $('tab-parti').innerHTML = h;
+  }
+
+  $('tab-parti').addEventListener('change', (ev) => {
+    const tr = ev.target.closest('tr[data-id]'); if (!tr) return;
+    const p = S.parti.find(x => x.id === +tr.dataset.id); if (!p) return;
+    const k = ev.target.dataset.k;
+    if (k === 'incl') { p.incl = ev.target.checked; tr.style.opacity = p.incl ? '' : '.45'; }
+    else if (k === 'qta') p.qta = Math.max(0, parseInt(ev.target.value, 10) || 0);
+    else if (k === 'spessore') { p.spessore = ev.target.value.trim(); ev.target.classList.toggle('vuoto', !p.spessore); }
+    else if (k === 'rot') p.rot = ev.target.value;
+    disegnaGruppi();
+  });
+
+  // ---------- gruppi per spessore ----------
+  function gruppi() {
+    const g = new Map();
+    for (const p of S.parti) {
+      if (!p.incl || p.qta <= 0) continue;
+      const k = p.spessore || '';
+      if (!g.has(k)) g.set(k, []);
+      g.get(k).push(p);
+    }
+    return [...g.entries()].sort((a, b) => (parseFloat(b[0].replace(',', '.')) || 0) - (parseFloat(a[0].replace(',', '.')) || 0));
+  }
+  const etichSp = (sp) => sp ? sp + ' mm' : 'spessore non indicato';
+
+  function disegnaGruppi() {
+    const vecchi = {};
+    document.querySelectorAll('#tab-gruppi tr[data-sp]').forEach(tr => {
+      vecchi[tr.dataset.sp] = { L: tr.querySelector('[data-k=L]').value, W: tr.querySelector('[data-k=W]').value };
+    });
+    const gg = gruppi();
+    if (!gg.length) { $('tab-gruppi').innerHTML = '<div class="nota">Nessun pezzo incluso.</div>'; return; }
+    let h = '<table><thead><tr><th>Spessore</th><th>Pezzi</th><th>Lastra: lunghezza × larghezza (mm)</th></tr></thead><tbody>';
+    for (const [sp, pp] of gg) {
+      const salv = vecchi[sp] || LS.get('lastra.' + sp) || {};
+      const nPz = pp.reduce((s, p) => s + p.qta, 0);
+      h += '<tr data-sp="' + esc(sp) + '"><td><b>' + esc(etichSp(sp)) + '</b></td><td>' + nPz + ' pz (' + pp.length + ' tipi)</td>' +
+        '<td><input type="number" class="mm' + (salv.L ? '' : ' vuoto') + '" min="1" data-k="L" value="' + esc(salv.L || '') + '" placeholder="lunghezza"> × ' +
+        '<input type="number" class="mm' + (salv.W ? '' : ' vuoto') + '" min="1" data-k="W" value="' + esc(salv.W || '') + '" placeholder="larghezza"></td></tr>';
+    }
+    h += '</tbody></table>';
+    $('tab-gruppi').innerHTML = h;
+  }
+  $('tab-gruppi').addEventListener('input', (ev) => { if (ev.target.dataset.k) ev.target.classList.toggle('vuoto', !(parseFloat(ev.target.value) > 0)); });
+
+  function caricaPreferenze() {
+    const pr = LS.get('pref') || {};
+    if ($('i-gap').value === '' && pr.gap != null) $('i-gap').value = pr.gap;
+    if ($('i-marg').value === '' && pr.marg != null) $('i-marg').value = pr.marg;
+    if (!$('i-rot').value && pr.rot) $('i-rot').value = pr.rot;
+    if ($('i-passo').value === '') $('i-passo').value = pr.passo || 15;
+    $('w-passo').hidden = $('i-rot').value !== 'libera';
+  }
+  $('i-rot').addEventListener('change', () => { $('w-passo').hidden = $('i-rot').value !== 'libera'; });
+
+  // ---------- calcolo ----------
+  async function calcola() {
+    const errori = [];
+    const gap = parseFloat($('i-gap').value), marg = parseFloat($('i-marg').value);
+    const rot = $('i-rot').value, passo = parseInt($('i-passo').value, 10);
+    if (!(gap >= 0)) errori.push('indica la <b>distanza minima tra i pezzi</b>');
+    if (!(marg >= 0)) errori.push('indica il <b>margine dal bordo</b>');
+    if (!rot) errori.push('scegli la <b>rotazione dei pezzi</b>');
+    if (rot === 'libera' && !(passo >= 1 && passo <= 90)) errori.push('il <b>passo di rotazione</b> va da 1 a 90°');
+    const gg = gruppi();
+    if (!gg.length) errori.push('nessun pezzo incluso');
+    const lastre = {};
+    document.querySelectorAll('#tab-gruppi tr[data-sp]').forEach(tr => {
+      const L = parseFloat(tr.querySelector('[data-k=L]').value), W = parseFloat(tr.querySelector('[data-k=W]').value);
+      lastre[tr.dataset.sp] = { L, W };
+      if (!(L > 0 && W > 0)) errori.push('indica la lastra per lo spessore <b>' + esc(etichSp(tr.dataset.sp)) + '</b>');
+    });
+    if (errori.length) { msg('msg-imp', 'errore', 'Prima di calcolare: ' + errori.join(' · ')); return; }
+    msg('msg-imp', '', '');
+    LS.set('pref', { gap, marg, rot, passo });
+    for (const sp in lastre) LS.set('lastra.' + sp, lastre[sp]);
+
+    $('b-calcola').disabled = true; $('barra').hidden = false;
+    const barra = $('barra').firstElementChild;
+    const risultati = [];
+    const t0 = performance.now();
+    try {
+      for (let gi = 0; gi < gg.length; gi++) {
+        const [sp, pp] = gg[gi];
+        let { L, W } = lastre[sp];
+        if (W > L) { const t = L; L = W; W = t; }          // lunghezza = lato lungo
+        const res = (L * W <= 8e6) ? 1 : 2;
+        const tipi = pp.map(p => ({ id: p.id, nome: p.nome, seg: p.seg, qta: p.qta, angoli: NestCore.angoliDa(p.rot || rot, passo) }));
+        const cfg = { L, W, gap, margine: marg, res, strategie: $('i-tentativi').checked ? ['area', 'lunghezza', 'larghezza', 'ingombro'] : ['area'] };
+        const ris = await NestCore.nest(cfg, tipi, (s, ns, i, ni) => {
+          $('stato').textContent = etichSp(sp) + ' · tentativo ' + s + '/' + ns + ' · pezzo ' + i + '/' + ni;
+          barra.style.width = (100 * ((gi + ((s - 1) + i / ni) / ns) / gg.length)).toFixed(1) + '%';
+        });
+        risultati.push({ sp, L, W, gap, marg, res, ris });
+      }
+    } catch (e) {
+      msg('msg-imp', 'errore', 'Errore durante il calcolo: ' + esc(e.message || e));
+      $('b-calcola').disabled = false; return;
+    }
+    barra.style.width = '100%';
+    $('stato').textContent = 'Fatto in ' + fmt((performance.now() - t0) / 1000, 1) + ' s';
+    $('b-calcola').disabled = false;
+    S.ris = risultati;
+    disegnaRisultati();
+  }
+
+  // ---------- risultati ----------
+  // numero e colore stabili per tipo di pezzo (stesso numero in tabella, lastre e legenda)
+  const numero = (id) => S.parti.findIndex(x => x.id === id) + 1;
+  function colore(id) { const n = numero(id); const h = (n * 137.508) % 360; return 'hsl(' + h.toFixed(0) + ' 60% 70%)'; }
+
+  function svgLastra(l, gr) {
+    const W = l.W;
+    let corpo = '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#fff" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    if (gr.marg > 0) corpo += '<rect x="' + gr.marg + '" y="' + gr.marg + '" width="' + (l.L - 2 * gr.marg) + '" height="' + (W - 2 * gr.marg) + '" fill="none" stroke="#bbb" stroke-dasharray="6 4" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    const etichette = [], occupate = [];
+    for (const pz of l.pezzi) {
+      const p = S.parti.find(x => x.id === pz.id);
+      if (!p.anelli) p.anelli = NestCore.anelli(p.seg);
+      const c = Math.cos(pz.ang * Math.PI / 180), s = Math.sin(pz.ang * Math.PI / 180);
+      let d = '';
+      for (const an of p.anelli) {
+        an.forEach((q, i) => {
+          const x = q[0] * c - q[1] * s + pz.tx, y = q[0] * s + q[1] * c + pz.ty;
+          d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + (W - y).toFixed(1);
+        });
+        d += 'Z';
+      }
+      corpo += '<path d="' + d + '" fill="' + colore(p.id) + '" fill-opacity=".55" fill-rule="evenodd" stroke="#222" stroke-width="1" vector-effect="non-scaling-stroke"><title>' + numero(p.id) + ' · ' + esc(p.nome) + '</title></path>';
+      // numero del pezzo solo se c'e' spazio e non copre un'altra scritta
+      const fs = Math.min(Math.min(pz.bw, pz.bh) * 0.6, l.W / 22);
+      if (fs >= l.W / 90) {
+        const cx = pz.bx + pz.bw / 2, cy = W - (pz.by + pz.bh / 2), mz = fs * 0.7;
+        if (!occupate.some(o => Math.abs(o[0] - cx) < (o[2] + mz) && Math.abs(o[1] - cy) < (o[2] + mz) * 0.75)) {
+          occupate.push([cx, cy, mz]);
+          etichette.push('<text x="' + cx.toFixed(1) + '" y="' + cy.toFixed(1) + '" font-size="' + fs.toFixed(1) + '" text-anchor="middle" dominant-baseline="central" fill="#111" font-weight="700" font-family="Segoe UI,Arial" stroke="#fff" stroke-width="' + (fs * 0.12).toFixed(1) + '" paint-order="stroke">' + numero(p.id) + '</text>');
+        }
+      }
+    }
+    return '<svg viewBox="-2 -2 ' + (l.L + 4) + ' ' + (W + 4) + '" preserveAspectRatio="xMidYMid meet">' + corpo + etichette.join('') + '</svg>';
+  }
+
+  function riepilogoPezzi(l) {
+    const c = new Map();
+    for (const pz of l.pezzi) c.set(pz.id, (c.get(pz.id) || 0) + 1);
+    return [...c.entries()].sort((a, b) => numero(a[0]) - numero(b[0])).map(([id, q]) => {
+      const p = S.parti.find(x => x.id === id);
+      return '<span style="white-space:nowrap"><span style="display:inline-block;width:11px;height:11px;border:1px solid #555;vertical-align:-1px;background:' + colore(id) + '"></span> <b>' + numero(id) + '</b> ' + esc(p.nome) + ' ×' + q + '</span>';
+    }).join(' &nbsp; ');
+  }
+
+  function htmlRisultati(perFile) {
+    let h = '', totLastre = 0;
+    for (const gr of S.ris) {
+      const r = gr.ris, n = r.lastre.length; totLastre += n;
+      const utilMedio = n ? r.lastre.reduce((s, l) => s + l.area, 0) / (n * gr.L * gr.W) : 0;
+      h += '<div class="gruppo-tit">Spessore ' + esc(etichSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra ' : ' lastre ') + fmt(gr.L) + ' × ' + fmt(gr.W) + ' mm</div>';
+      h += '<div class="cifre">Utilizzo medio ' + fmt(utilMedio * 100, 1) + '% · distanza tra pezzi ' + fmt(gr.gap, 1) + ' mm · margine ' + fmt(gr.marg, 1) + ' mm · griglia ' + gr.res + ' mm</div>';
+      if (r.nonPiazzati.length) {
+        const c = new Map(); for (const n2 of r.nonPiazzati) c.set(n2, (c.get(n2) || 0) + 1);
+        h += '<div class="errore"><b>Pezzi che NON entrano nella lastra</b> (più grandi della lastra con queste rotazioni e margini): ' + [...c.entries()].map(([a, b]) => esc(a) + ' ×' + b).join(' · ') + '</div>';
+      }
+      r.lastre.forEach((l, i) => {
+        const avanzo = gr.L - l.usata - gr.marg;
+        h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
+          (avanzo > 50 ? ' · avanzo libero in fondo ≈ ' + fmt(avanzo) + ' × ' + fmt(gr.W) + ' mm' : '') + '</div>' +
+          svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
+          (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n)) + '</b>') + '</div></div>';
+      });
+    }
+    return { html: h, totLastre };
+  }
+
+  function nomeFile(gr, i, n) {
+    const sp = gr.sp ? gr.sp.replace(',', '.').replace(/[^0-9.a-z]/gi, '') + 'mm' : 'sp-ND';
+    return 'nesting_' + sp + '_lastra' + (i + 1) + 'di' + n + '.dxf';
+  }
+
+  function disegnaRisultati() {
+    const { html, totLastre } = htmlRisultati(false);
+    $('risultati').innerHTML = html;
+    $('s-ris').hidden = false;
+    msg('msg-ris', '', '');
+    $('s-ris').scrollIntoView({ behavior: 'smooth' });
+    if (!totLastre) msg('msg-ris', 'errore', 'Nessun pezzo è stato disposto.');
+  }
+
+  // ---------- salvataggio ----------
+  async function salva() {
+    if (!S.ris) return;
+    const entPerId = {}; for (const p of S.parti) entPerId[p.id] = p.ents;
+    const nomi = $('i-nomi').checked;
+    const out = [];
+    for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => out.push({ nome: nomeFile(gr, i, arr.length), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) }));
+    const rp = htmlRisultati(true);
+    const css = document.querySelector('style').textContent;
+    out.push({ nome: 'nesting_riepilogo.html', testo: '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Riepilogo nesting</title><style>' + css + '</style></head><body><main><h1 style="font-size:20px">Riepilogo nesting · ' + new Date().toLocaleString('it-IT') + '</h1>' + rp.html + '</main></body></html>' });
+    const h = S.cartelle.length ? S.cartelle[0].handle : null;
+    if (h) {
+      try {
+        if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') await h.requestPermission({ mode: 'readwrite' });
+        const dir = await h.getDirectoryHandle('NESTING', { create: true });
+        for (const f of out) { const fh = await dir.getFileHandle(f.nome, { create: true }); const w = await fh.createWritable(); await w.write(f.testo); await w.close(); }
+        msg('msg-ris', 'ok', '<b>' + out.length + ' file salvati</b> nella sottocartella <b>NESTING</b> di «' + esc(S.cartelle[0].nome) + '» (' + (out.length - 1) + ' DXF delle lastre + riepilogo stampabile). Nei DXF: layer <b>TAGLIO</b> = pezzi, <b>LASTRA</b> = contorno lastra' + (nomi ? ', <b>NOMI</b> = scritte' : '') + '.');
+        return;
+      } catch (e) { msg('msg-ris', 'avviso', 'Non riesco a scrivere nella cartella (' + esc(e.message || e) + '): scarico i file nella cartella Download.'); }
+    }
+    for (const f of out) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([f.testo], { type: f.nome.endsWith('.html') ? 'text/html' : 'application/dxf' }));
+      a.download = f.nome; document.body.appendChild(a); a.click(); a.remove();
+      await new Promise(r => setTimeout(r, 250));
+    }
+    if (!h) msg('msg-ris', 'ok', out.length + ' file scaricati nella cartella Download.');
+  }
+
+  $('b-apri').addEventListener('click', () => apriCartella(false));
+  $('b-aggiungi').addEventListener('click', () => apriCartella(true));
+  $('b-calcola').addEventListener('click', calcola);
+  $('b-salva').addEventListener('click', salva);
+  $('b-stampa').addEventListener('click', () => window.print());
+})();
+</script>
+</body>
+</html>

@@ -33,8 +33,8 @@ public static class DxfDump {
 
     class Voce { public string Nome; public string Path; public int Qta; public ModelDoc2 Doc; }
 
-    static Face2 FacciaProfilo(PartDoc pd, out string motivo) {
-        motivo = "";
+    static Face2 FacciaProfilo(PartDoc pd, out string motivo, out double spessoreMm) {
+        motivo = ""; spessoreMm = 0;
         object[] bodies = null;
         try { bodies = (object[])pd.GetBodies2(0 /*solidi*/, true); } catch {}
         if (bodies == null || bodies.Length == 0) { motivo = "nessun corpo solido"; return null; }
@@ -65,17 +65,18 @@ public static class DxfDump {
         for (int i = 1; i < facce.Count; i++) if (aree[i] > aree[imax]) imax = i;
 
         // pezzo "piatto": esiste una faccia parallela opposta, area simile, entro 80 mm
-        bool piatto = false;
-        for (int i = 0; i < facce.Count && !piatto; i++) {
+        bool piatto = false; double distMin = double.MaxValue;
+        for (int i = 0; i < facce.Count; i++) {
             if (i == imax) continue;
             double dot = normali[i][0]*normali[imax][0] + normali[i][1]*normali[imax][1] + normali[i][2]*normali[imax][2];
             if (Math.Abs(dot) < 0.999) continue;
             if (aree[i] < 0.5 * aree[imax]) continue;
             double[] d = new double[]{ punti[i][0]-punti[imax][0], punti[i][1]-punti[imax][1], punti[i][2]-punti[imax][2] };
             double dist = Math.Abs(d[0]*normali[imax][0] + d[1]*normali[imax][1] + d[2]*normali[imax][2]);
-            if (dist > 1e-6 && dist <= 0.080) piatto = true;    // 80 mm
+            if (dist > 1e-6 && dist <= 0.080) { piatto = true; if (dist < distMin) distMin = dist; }   // 80 mm
         }
         if (!piatto) { motivo = "pezzo 3D (nessuno spessore costante <= 80 mm)"; return null; }
+        spessoreMm = Math.Round(distMin * 1000.0, 1);
         return facce[imax];
     }
 
@@ -249,13 +250,13 @@ public static class DxfDump {
             if (v.Doc == null) { sb.AppendLine("SKIP|" + v.Nome + "|" + v.Qta + "|componente non caricato in memoria"); continue; }
             PartDoc pd = v.Doc as PartDoc;
             if (pd == null) { sb.AppendLine("SKIP|" + v.Nome + "|" + v.Qta + "|non e' una parte"); continue; }
-            string motivo;
-            Face2 faccia = FacciaProfilo(pd, out motivo);
+            string motivo; double spessore;
+            Face2 faccia = FacciaProfilo(pd, out motivo, out spessore);
             if (faccia == null) { sb.AppendLine("SKIP|" + v.Nome + "|" + v.Qta + "|" + motivo); continue; }
             string dxf = Path.Combine(dirOut, v.Nome + ".dxf");
             bool ok = false; string mErr = "";
             try { ok = ScriviDxf(faccia, dxf, out mErr); } catch (Exception ex) { mErr = ex.Message; }
-            if (ok) sb.AppendLine("OK|" + v.Nome + "|" + v.Qta + "|" + dxf);
+            if (ok) sb.AppendLine("OK|" + v.Nome + "|" + v.Qta + "|" + dxf + "|" + spessore.ToString("0.#", Inv));
             else    sb.AppendLine("ERR|" + v.Nome + "|" + v.Qta + "|" + (mErr == "" ? "scrittura DXF fallita" : mErr));
         }
         return sb.ToString();
@@ -414,13 +415,17 @@ function Convert-DxfPoly([string]$file) {
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $card = New-Object System.Collections.ArrayList
 $salti = New-Object System.Collections.ArrayList
+$csvNesting = New-Object System.Collections.ArrayList
+[void]$csvNesting.Add("nome;quantita;spessore_mm")
 $nOk = 0
 
 foreach ($r in ($righe | Select-Object -Skip 1)) {
     $p = $r -split '\|'
     if ($p[0] -eq 'OK') {
         $nOk++
-        Write-Host ("  OK    " + $p[1] + "  (x" + $p[2] + ")")
+        $sp = if ($p.Count -gt 4) { $p[4] } else { '' }
+        [void]$csvNesting.Add($p[1] + ";" + $p[2] + ";" + $sp)
+        Write-Host ("  OK    " + $p[1] + "  (x" + $p[2] + $(if ($sp) { ", sp. $sp mm" } else { '' }) + ")")
         $polys = Convert-DxfPoly $p[3]
         $minX=[double]::MaxValue; $minY=[double]::MaxValue; $maxX=[double]::MinValue; $maxY=[double]::MinValue
         foreach ($pl in $polys) { foreach ($pt in $pl) {
@@ -438,7 +443,8 @@ foreach ($r in ($righe | Select-Object -Skip 1)) {
             $paths += "<path d=""$d""/>"
         }
         $dim = [string]::Format($inv, "{0:0.#} x {1:0.#} mm", $w, $h)
-        [void]$card.Add("<div class='c'><svg viewBox='$vb' preserveAspectRatio='xMidYMid meet'>$paths</svg><div class='n'>" + $p[1] + "</div><div class='i'><b>x " + $p[2] + "</b> &middot; $dim</div></div>")
+        $spTxt = if ($sp) { " &middot; sp. $sp mm" } else { '' }
+        [void]$card.Add("<div class='c'><svg viewBox='$vb' preserveAspectRatio='xMidYMid meet'>$paths</svg><div class='n'>" + $p[1] + "</div><div class='i'><b>x " + $p[2] + "</b> &middot; $dim$spTxt</div></div>")
     }
     elseif ($p[0] -eq 'SKIP') { Write-Host ("  SALTO " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
     else                      { Write-Host ("  ERRORE " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li style='color:#a00'><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
@@ -469,6 +475,8 @@ $(if ($salti.Count) { "<div class='salti'><b>Pezzi saltati (" + $salti.Count + "
 
 $fileHtml = Join-Path $dirOut "anteprima.html"
 [System.IO.File]::WriteAllText($fileHtml, $html, (New-Object System.Text.UTF8Encoding($true)))
+# distinta per il Nesting (quantita' e spessori: i pezzi di spessore diverso non vanno sulla stessa lastra)
+[System.IO.File]::WriteAllLines((Join-Path $dirOut "distinta-nesting.csv"), [string[]]$csvNesting, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host ("-" * 60)
 Write-Host ("$nOk DXF esportati in " + $dirOut)
