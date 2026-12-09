@@ -427,7 +427,11 @@ Write-Host "Come vuoi dimensionare la botte nuova?"
 Write-Host "  1) Misure dirette (nuova altezza e/o nuovo diametro)"
 Write-Host "  2) Inglobare una cantina vino / elettrodomestico (gli costruisco il guscio attorno)"
 Write-Host "  3) Solo copia col nuovo numero (misure invariate)"
-$modo = Leggi "Scelta" "1"
+$modo = ""
+while ($modo -notin @("1","2","3")) {
+    $modo = Leggi "Scelta (1, 2 o 3)" "1"
+    if ($modo -notin @("1","2","3")) { Write-Host "  Scrivi solo 1, 2 o 3 e premi Invio (le misure te le chiedo dopo)." -ForegroundColor Yellow }
+}
 
 $nuovaH = 0.0; $nuovoD = 0.0
 switch ($modo) {
