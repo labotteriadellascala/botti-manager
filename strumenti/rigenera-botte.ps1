@@ -462,7 +462,15 @@ $nuovaH = 0.0; $nuovoD = 0.0
 switch ($modo) {
     "1" {
         $nuovaH = LeggiNumero "Nuova altezza esterna in mm (Invio = invariata)" $H0
+        if ($nuovaH -gt 0 -and $nuovaH -lt $H0 * 0.3 -and $nuovaH -lt 400) {
+            Write-Host ("  {0} mm e' pochissimo: forse intendevi {1} mm? (le misure sono in millimetri)" -f $nuovaH, ($nuovaH*10)) -ForegroundColor Yellow
+            $nuovaH = LeggiNumero "Nuova altezza esterna in mm" ($nuovaH*10)
+        }
         $nuovoD = LeggiNumero "Nuovo diametro esterno in mm (Invio = invariato)" $D0
+        if ($nuovoD -gt 0 -and $nuovoD -lt $D0 * 0.3 -and $nuovoD -lt 300) {
+            Write-Host ("  {0} mm e' pochissimo: forse intendevi {1} mm? (le misure sono in millimetri)" -f $nuovoD, ($nuovoD*10)) -ForegroundColor Yellow
+            $nuovoD = LeggiNumero "Nuovo diametro esterno in mm" ($nuovoD*10)
+        }
     }
     "2" {
         Write-Host ""
