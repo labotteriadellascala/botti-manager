@@ -40,6 +40,10 @@
   .gruppo-tit { font-size:16px; font-weight:700; margin:6px 0 4px; }
   .cifre { color:#444; font-size:13px; }
   .piccolo { font-size:12px; color:#777; }
+  .btn.mini { padding:3px 10px; font-size:12.5px; }
+  .grp { border:1px solid var(--bordo); border-radius:8px; padding:8px 12px; margin:8px 0; background:#fcfbf8; }
+  .gtit { margin-bottom:6px; font-size:14px; }
+  .mini-l svg { width:70px; height:34px; vertical-align:middle; }
   @media print {
     header, .no-stampa { display:none !important; }
     body { background:#fff; } section { border:none; padding:0; } main { padding:0; }
@@ -72,7 +76,7 @@
   <div class="griglia-imp">
     <div>
       <label for="i-gap">Distanza minima tra i pezzi (mm)</label>
-      <input type="number" id="i-gap" class="mm" min="0" step="0.5">
+      <input type="number" id="i-gap" class="mm" min="0" step="0.1">
     </div>
     <div>
       <label for="i-marg">Margine dal bordo della lastra (mm)</label>
@@ -90,15 +94,29 @@
       <span id="w-passo" hidden> passo <input type="number" id="i-passo" class="q" min="1" max="90" step="1">°</span>
     </div>
     <div>
-      <label>Ottimizzazione</label>
-      <label style="color:#222"><input type="checkbox" id="i-tentativi" checked> prova più ordinamenti e tieni il migliore (più lento)</label>
+      <label>Ritocchi di rotazione e specchio</label>
+      <label style="color:#222"><input type="checkbox" id="i-toll-on"> tolleranza ± <input type="number" id="i-toll" class="q" min="0.5" max="10" step="0.5" style="width:56px">° attorno agli angoli scelti</label>
+      <label style="color:#222"><input type="checkbox" id="i-spec"> consenti di ribaltare i pezzi (specchio)</label>
+    </div>
+    <div>
+      <label for="i-tempo">Tempo di ottimizzazione</label>
+      <select id="i-tempo">
+        <option value="0">Veloce (pochi secondi)</option>
+        <option value="30">30 secondi</option>
+        <option value="60">1 minuto</option>
+        <option value="120">2 minuti</option>
+        <option value="300">5 minuti (massimo risparmio)</option>
+      </select>
+      <div class="piccolo">Più tempo = prova più disposizioni e tiene la migliore. Puoi fermarlo quando vuoi.</div>
     </div>
   </div>
   <h2 style="margin-top:18px">Lastre per spessore</h2>
-  <div class="nota" style="margin-bottom:6px">I pezzi di spessore diverso vanno su lastre diverse. Indica la misura della lastra per ogni spessore.</div>
+  <div class="nota" style="margin-bottom:6px">I pezzi di spessore diverso vanno su lastre diverse. Per ogni spessore indica i formati che hai (anche più di uno) ed eventuali avanzi da DXF.</div>
   <div id="tab-gruppi"></div>
+  <input type="file" id="file-avanzo" accept=".dxf" hidden>
   <div class="riga" style="margin-top:14px">
     <button class="btn primario" id="b-calcola">▶ Calcola disposizione</button>
+    <button class="btn" id="b-ferma" hidden>■ Ferma e tieni il migliore</button>
     <span id="stato" class="nota"></span>
   </div>
   <div class="barra" id="barra" hidden><div></div></div>
@@ -348,30 +366,46 @@ const NestCore = (function () {
     return m;
   }
 
-  // Rasterizza il pezzo ruotato di "ang" gradi. Righe = celle lungo X (lunghezza lastra),
-  // in ogni riga gli intervalli di celle Y occupati (riempimento pari/dispari: i fori restano liberi).
-  function rasterizza(seg, ang, res) {
-    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R);
-    const n = seg.length, r = new Float64Array(n);
-    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
-    for (let i = 0; i < n; i += 2) {
-      const x = seg[i] * c - seg[i + 1] * s, y = seg[i] * s + seg[i + 1] * c;
-      r[i] = x; r[i + 1] = y;
-      if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
+  const TOL = 0.02;                       // errore massimo di campionamento degli archi (mm)
+
+  // ---------------- orientamenti ----------------
+  // o = {a: gradi, m: specchio}. Lo specchio (x -> -x) si applica PRIMA della rotazione.
+  function orienta(seg, o) {
+    const c = Math.cos(o.a * D2R), s = Math.sin(o.a * D2R), k = o.m ? -1 : 1, n = seg.length, r = new Float64Array(n);
+    for (let i = 0; i < n; i += 2) { const x = seg[i] * k, y = seg[i + 1]; r[i] = x * c - y * s; r[i + 1] = x * s + y * c; }
+    return r;
+  }
+
+  const norm360 = (a) => { a = a % 360; if (a < 0) a += 360; return a; };
+
+  function orientamenti(modo, passo, toll, specchio) {
+    let base;
+    if (modo === 'fissa') base = [0];
+    else if (modo === '180') base = [0, 180];
+    else if (modo === '90') base = [0, 90, 180, 270];
+    else if (modo === 'libera') { const st = Math.max(1, Math.min(90, passo || 15)); base = []; for (let x = 0; x < 360 - 1e-9; x += st) base.push(x); }
+    else return null;
+    const ang = [];
+    const add = (a) => { a = Math.round(norm360(a) * 1000) / 1000; if (ang.indexOf(a) < 0) ang.push(a); };
+    base.forEach(add);
+    if (toll > 0 && modo !== 'libera') {
+      for (let k = 1; k <= Math.floor(toll + 1e-9); k++) for (const b of base) { add(b + k); add(b - k); }
+      if (toll % 1 > 1e-9) for (const b of base) { add(b + toll); add(b - toll); }
     }
-    for (let i = 0; i < n; i += 2) { r[i] -= minx; r[i + 1] -= miny; }
-    const W = maxx - minx;
-    const nr = Math.max(1, Math.ceil(W / res - 1e-9));
-    // (1) bordo: ogni cella attraversata dal contorno e' occupata
-    // (2) interno: scansione pari/dispari al centro di ogni riga
-    // insieme garantiscono che NESSUN punto del pezzo cada fuori dal raster.
-    const ivRiga = Array.from({ length: nr }, () => []);
-    const centri = Array.from({ length: nr }, () => []);
+    const out = ang.map(a => ({ a, m: false }));
+    if (specchio) ang.forEach(a => out.push({ a, m: true }));
+    return out;
+  }
+
+  // ---------------- raster ----------------
+  // celle toccate dal contorno (intervalli per riga) + incroci con la linea centrale di ogni riga
+  function scansione(r, nr, res) {
+    const n = r.length, ivRiga = Array.from({ length: nr }, () => []), centri = Array.from({ length: nr }, () => []);
     const cella = (y) => Math.max(0, Math.floor(y / res));
     for (let i = 0; i < n; i += 4) {
       const x1 = r[i], y1 = r[i + 1], x2 = r[i + 2], y2 = r[i + 3];
       const xa = Math.min(x1, x2), xb = Math.max(x1, x2);
-      const r0 = Math.min(nr - 1, Math.floor(xa / res)), r1 = Math.min(nr - 1, Math.floor(xb / res));
+      const r0 = Math.max(0, Math.min(nr - 1, Math.floor(xa / res))), r1 = Math.max(0, Math.min(nr - 1, Math.floor(xb / res)));
       for (let rr = r0; rr <= r1; rr++) {
         let ya, yb;
         if (xb - xa < 1e-12) { ya = y1; yb = y2; }
@@ -380,26 +414,39 @@ const NestCore = (function () {
           ya = y1 + (ca - x1) / (x2 - x1) * (y2 - y1); yb = y1 + (cb - x1) / (x2 - x1) * (y2 - y1);
         }
         ivRiga[rr].push([cella(Math.min(ya, yb)), cella(Math.max(ya, yb))]);
-        const xs = (rr + 0.5) * res;           // incrocio con la linea centrale della riga
+        const xs = (rr + 0.5) * res;
         if (xb - xa >= 1e-12 && xs >= xa && xs < xb) centri[rr].push(y1 + (xs - x1) / (x2 - x1) * (y2 - y1));
       }
     }
+    return { ivRiga, centri };
+  }
+
+  // Raster di un pezzo gia' orientato. (fx, fy) = scostamento sub-cella dell'angolo in basso a sinistra.
+  // Bordo (celle toccate) + interno (pari/dispari al centro riga): nessun punto del pezzo resta fuori.
+  function rasterizza(rot, res, fx, fy) {
+    fx = fx || 0; fy = fy || 0;
+    const n = rot.length, r = new Float64Array(n);
+    let minx = Infinity, miny = Infinity, maxx = -Infinity;
+    for (let i = 0; i < n; i += 2) { const x = rot[i], y = rot[i + 1]; if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; }
+    for (let i = 0; i < n; i += 2) { r[i] = rot[i] - minx + fx; r[i + 1] = rot[i + 1] - miny + fy; }
+    const nr = Math.max(1, Math.ceil((maxx - minx + fx) / res - 1e-9));
+    const { ivRiga, centri } = scansione(r, nr, res);
     const rowStart = new Int32Array(nr + 1), s0 = [], s1 = [];
     let area = 0, nc = 1;
     for (let rr = 0; rr < nr; rr++) {
       rowStart[rr] = s0.length;
       const iv = ivRiga[rr], ys = centri[rr].sort((a, b) => a - b);
       for (let j = 0; j + 1 < ys.length; j += 2) {
-        iv.push([cella(ys[j]), cella(ys[j + 1])]);
+        iv.push([Math.max(0, Math.floor(ys[j] / res)), Math.max(0, Math.floor(ys[j + 1] / res))]);
         area += (ys[j + 1] - ys[j]) * res;
       }
       for (const v of unisciIntervalli(iv)) { s0.push(v[0]); s1.push(v[1]); if (v[1] + 1 > nc) nc = v[1] + 1; }
     }
     rowStart[nr] = s0.length;
-    return { ang, nr, nc, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1), area, minx, miny };
+    return { nr, nc, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1), area, minx, miny, fx, fy };
   }
 
-  // allarga il raster di d celle (disco): garantisce la distanza tra i pezzi
+  // allarga il raster di d celle (disco)
   function dilata(ras, d) {
     const rows = ras.nr + 2 * d, liste = Array.from({ length: rows }, () => []);
     const hw = []; for (let dr = -d; dr <= d; dr++) hw.push(Math.floor(Math.sqrt(d * d - dr * dr)));
@@ -417,22 +464,14 @@ const NestCore = (function () {
     return { off: -d, n: rows, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1) };
   }
 
-  // ---------------- lastra (griglia di occupazione) ----------------
-  function nuovaLastra(L, W, res, margine) {
-    const Lc = Math.floor(L / res + 1e-9), Wc = Math.floor(W / res + 1e-9);
-    const sh = { L, W, res, Lc, Wc, occ: new Uint8Array(Lc * Wc), free: new Uint16Array(Lc * Wc), occR: new Uint16Array(Lc * Wc), pezzi: [], minR: new Map() };
-    const m = Math.ceil(margine / res - 1e-9);
-    if (m > 0) {
-      for (let rr = 0; rr < Lc; rr++) {
-        const base = rr * Wc;
-        if (rr < m || rr >= Lc - m) sh.occ.fill(1, base, base + Wc);
-        else { sh.occ.fill(1, base, base + Math.min(m, Wc)); sh.occ.fill(1, base + Math.max(0, Wc - m), base + Wc); }
-      }
-    }
-    for (let rr = 0; rr < Lc; rr++) ricalcolaRiga(sh, rr);
-    return sh;
+  // Quante celle di "alone" servono per garantire una distanza reale >= dist.
+  // Due celle libere hanno i centri a distanza > d; ogni punto sta entro sqrt(2)/2 dal centro della sua cella.
+  function celleDistanza(dist, res) {
+    const g = dist / res;
+    return Math.max(1, Math.ceil(Math.sqrt(Math.pow(g + Math.SQRT2, 2) - 1) - 1e-9));
   }
 
+  // ---------------- lastre ----------------
   function ricalcolaRiga(sh, rr) {
     const Wc = sh.Wc, base = rr * Wc, occ = sh.occ, fr = sh.free, oc = sh.occR;
     let f = 0, o = 0;
@@ -442,20 +481,80 @@ const NestCore = (function () {
     }
   }
 
-  // prima posizione libera (minima lungo la lunghezza, poi lungo la larghezza)
-  function cerca(sh, ras, startR) {
+  // griglia iniziale di un formato lastra (fatta una volta, poi copiata per ogni lastra aperta)
+  // def: {uid, tipo:'rett'|'dxf', L, W, seg (contorno con origine in 0,0, solo dxf)}
+  function modelloLastra(def, cfg, res) {
+    const Lc = Math.max(1, Math.floor(def.L / res + 1e-9)), Wc = Math.max(1, Math.floor(def.W / res + 1e-9));
+    const md = { res, Lc, Wc, occ: new Uint8Array(Lc * Wc), free: new Uint16Array(Lc * Wc), occR: new Uint16Array(Lc * Wc) };
+    if (def.tipo === 'dxf') {
+      // fuori dal contorno: occupato. Dentro: libero solo se il centro cella e' interno...
+      md.occ.fill(1);
+      const { ivRiga, centri } = scansione(def.seg, Lc, res);
+      for (let rr = 0; rr < Lc; rr++) {
+        const ys = centri[rr].sort((a, b) => a - b), base = rr * Wc;
+        for (let j = 0; j + 1 < ys.length; j += 2) {
+          const c0 = Math.max(0, Math.ceil(ys[j] / res - 0.5 - 1e-9)), c1 = Math.min(Wc - 1, Math.floor(ys[j + 1] / res - 0.5 + 1e-9));
+          if (c1 >= c0) md.occ.fill(0, base + c0, base + c1 + 1);
+        }
+      }
+      // ...e lontano dal contorno almeno il margine
+      const rowStart = new Int32Array(Lc + 1), s0 = [], s1 = [];
+      for (let rr = 0; rr < Lc; rr++) { rowStart[rr] = s0.length; for (const v of unisciIntervalli(ivRiga[rr])) { s0.push(v[0]); s1.push(v[1]); } }
+      rowStart[Lc] = s0.length;
+      const band = dilata({ nr: Lc, rowStart, s0: Int32Array.from(s0), s1: Int32Array.from(s1) }, celleDistanza(cfg.margine + TOL, res));
+      for (let i = 0; i < band.n; i++) {
+        const rr = i + band.off; if (rr < 0 || rr >= Lc) continue;
+        for (let k = band.rowStart[i]; k < band.rowStart[i + 1]; k++) {
+          const a = Math.max(0, band.s0[k]), b = Math.min(Wc - 1, band.s1[k]);
+          if (b >= a) md.occ.fill(1, rr * Wc + a, rr * Wc + b + 1);
+        }
+      }
+    } else {
+      const m = Math.ceil(cfg.margine / res - 1e-9);
+      if (m > 0) {
+        for (let rr = 0; rr < Lc; rr++) {
+          const base = rr * Wc;
+          if (rr < m || rr >= Lc - m) md.occ.fill(1, base, base + Wc);
+          else { md.occ.fill(1, base, base + Math.min(m, Wc)); md.occ.fill(1, base + Math.max(0, Wc - m), base + Wc); }
+        }
+      }
+    }
+    for (let rr = 0; rr < Lc; rr++) ricalcolaRiga(md, rr);
+    return md;
+  }
+
+  function nuovaLastra(def, md, cfg) {
+    const sh = { def, res: md.res, Lc: md.Lc, Wc: md.Wc, occ: md.occ.slice(), free: md.free.slice(), occR: md.occR.slice(),
+                 pezzi: [], minR: new Map(), ost: [], marg: cfg.margine };
+    if (def.tipo === 'dxf') sh.ost.push({ seg: def.seg, bb: { x0: 0, y0: 0, x1: def.L, y1: def.W }, r: cfg.margine + TOL });
+    return sh;
+  }
+
+  // prima posizione libera nella griglia (minima lungo la lunghezza, poi lungo la larghezza)
+  // Trucco: la riga del pezzo che ha urtato l'ultima volta ("calda") si ricontrolla per prima,
+  // perche' spostandosi di poco quasi sempre urta di nuovo: evita di riscorrere tutto il pezzo.
+  // limR: oltre questa riga non serve cercare (un altro orientamento ha gia' trovato di meglio)
+  function cerca(sh, ras, startR, limR) {
     const { nr, nc, rowStart, s0, s1 } = ras, Wc = sh.Wc, fr = sh.free, oc = sh.occR;
-    const maxR = sh.Lc - nr, maxC = Wc - nc;
+    const maxR = Math.min(sh.Lc - nr, limR === undefined ? Infinity : limR), maxC = Wc - nc;
+    let calda = 0;
+    const urto = (pr, R, C) => {
+      const base = (R + pr) * Wc + C;
+      for (let k = rowStart[pr]; k < rowStart[pr + 1]; k++) {
+        const idx = base + s0[k], f = fr[idx];
+        if (f < s1[k] - s0[k] + 1) return f + oc[idx + f];
+      }
+      return -1;
+    };
     for (let R = startR; R <= maxR; R++) {
       let C = 0;
       while (C <= maxC) {
-        let salto = -1;
-        esterno:
-        for (let pr = 0; pr < nr; pr++) {
-          const base = (R + pr) * Wc + C;
-          for (let k = rowStart[pr]; k < rowStart[pr + 1]; k++) {
-            const idx = base + s0[k], f = fr[idx];
-            if (f < s1[k] - s0[k] + 1) { salto = f + oc[idx + f]; break esterno; }
+        let salto = urto(calda, R, C);
+        if (salto < 0) {
+          for (let pr = 0; pr < nr; pr++) {
+            if (pr === calda) continue;
+            salto = urto(pr, R, C);
+            if (salto >= 0) { calda = pr; break; }
           }
         }
         if (salto < 0) return { R, C };
@@ -479,8 +578,67 @@ const NestCore = (function () {
     }
   }
 
+  // ---------------- assestamento vettoriale (distanze esatte) ----------------
+  // Quanto puo' avanzare il punto (lungo l'asse, verso sgn) prima di arrivare a distanza r da un segmento?
+  // Il "salsicciotto" attorno a ogni segmento = due cerchi agli estremi + due lati paralleli.
+  function raggi(pts, sgn, segs, r, tmax, ix, iy) {
+    let best = tmax;
+    const r2 = r * r, n = pts.length, m = segs.length;
+    for (let i = 0; i < n; i += 4) {
+      for (let e = 0; e < 2; e++) {
+        if (e === 1 && i + 4 < n && pts[i + 2] === pts[i + 4] && pts[i + 3] === pts[i + 5]) continue;   // vertice gia' visto
+        const px = pts[i + 2 * e + ix], py = pts[i + 2 * e + iy];
+        for (let k = 0; k < m; k += 4) {
+          const ax = segs[k + ix], ay = segs[k + iy], bx = segs[k + 2 + ix], by = segs[k + 2 + iy];
+          if (py < (ay < by ? ay : by) - r || py > (ay > by ? ay : by) + r) continue;
+          const xmin = (ax < bx ? ax : bx) - r, xmax = (ax > bx ? ax : bx) + r;
+          if (sgn < 0) { if (xmin > px || xmax < px - best) continue; }
+          else { if (xmax < px || xmin > px + best) continue; }
+          let dy = py - ay;
+          if (dy * dy <= r2) { const h = Math.sqrt(r2 - dy * dy); const t = sgn < 0 ? px - (ax + h) : (ax - h) - px; if (t > -1e-7 && t < best) best = t < 0 ? 0 : t; }
+          dy = py - by;
+          if (dy * dy <= r2) { const h = Math.sqrt(r2 - dy * dy); const t = sgn < 0 ? px - (bx + h) : (bx - h) - px; if (t > -1e-7 && t < best) best = t < 0 ? 0 : t; }
+          const dx = bx - ax, dyy = by - ay, len = Math.sqrt(dx * dx + dyy * dyy);
+          if (len > 1e-12 && Math.abs(dyy) > 1e-12) {
+            const nx = -dyy / len * r, ny = dx / len * r;
+            for (let so = -1; so <= 1; so += 2) {
+              const y1 = ay + so * ny, y2 = by + so * ny;
+              if ((y1 - py) * (y2 - py) > 0) continue;
+              const x1 = ax + so * nx, x2 = bx + so * nx;
+              const x = x1 + (py - y1) / (y2 - y1) * (x2 - x1);
+              const t = sgn < 0 ? px - x : x - px;
+              if (t > -1e-7 && t < best) best = t < 0 ? 0 : t;
+            }
+          }
+          if (best <= 0) return 0;
+        }
+      }
+    }
+    return best;
+  }
+
+  // massimo spostamento del pezzo P verso -asse (0 = x, 1 = y) mantenendo le distanze
+  function scorri(sh, P, bb, asse) {
+    const ix = asse, iy = 1 - asse;
+    const lo = asse === 0 ? bb.x0 : bb.y0, hi = asse === 0 ? bb.x1 : bb.y1;
+    const qlo = asse === 0 ? bb.y0 : bb.x0, qhi = asse === 0 ? bb.y1 : bb.x1;
+    let t = sh.def.tipo === 'dxf' ? lo : lo - sh.marg;
+    if (t <= 0.002) return 0;
+    for (const ob of sh.ost) {
+      const R = ob.r, b = ob.bb;
+      const o0 = asse === 0 ? b.y0 : b.x0, o1 = asse === 0 ? b.y1 : b.x1;
+      if (o1 < qlo - R || o0 > qhi + R) continue;
+      const olo = asse === 0 ? b.x0 : b.y0, ohi = asse === 0 ? b.x1 : b.y1;
+      if (olo > hi + R) continue;
+      if (ohi + R < lo - t) continue;
+      t = raggi(P, -1, ob.seg, R, t, ix, iy); if (t <= 0.002) return 0;
+      t = raggi(ob.seg, 1, P, R, t, ix, iy); if (t <= 0.002) return 0;
+    }
+    return t - 0.001;
+  }
+
   // ---------------- nesting ----------------
-  // cede il controllo al browser (per aggiornare la barra) al massimo ogni 120 ms.
+  // cede il controllo al browser (barra di avanzamento) al massimo ogni 120 ms.
   // MessageChannel invece di setTimeout: Chrome rallenta i setTimeout a 1 s nelle schede in secondo piano.
   let ultimaPausa = 0;
   const ora = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -492,106 +650,187 @@ const NestCore = (function () {
     });
   };
 
-  // cfg: {L, W, gap, margine, res, strategie:[...]}
-  // tipi: [{id, nome, seg, qta, angoli:[...]}]
-  async function nest(cfg, tipi, onProg) {
-    const res = cfg.res, d = Math.ceil(cfg.gap / res - 1e-9) + 1;
-    const cache = new Map();
-    const rasDi = (t, ang) => {
-      const key = t.id + '|' + ang;
-      let r = cache.get(key);
-      if (!r) { r = rasterizza(t.seg, ang, res); r.dil = dilata(r, d); cache.set(key, r); }
-      return r;
+  // cfg:  {gap, margine, res, tempo (s), lastre: [{uid, nome, tipo, L, W, area, qta, seg?, ents?}]}  (lastre in ordine di priorita')
+  // tipi: [{id, nome, seg, qta, orient: [{a, m}]}]
+  async function nest(cfg, tipi, onProg, ctrl) {
+    const rObs = cfg.gap + 2 * TOL, maxArea = Math.max(...cfg.lastre.map(d => d.L * d.W));
+    let res = cfg.res, dGap = celleDistanza(rObs, res);      // cambiano a ogni tentativo
+    const forme = new Map(), modelli = new Map(), bbT = new Map();
+    tipi.forEach(t => bbT.set(t.id, ingombro(t.seg)));
+    const forma = (t, o) => {
+      const key = t.id + '|' + o.a + '|' + (o.m ? 1 : 0) + '|' + res;
+      let f = forme.get(key);
+      if (!f) { const rot = orienta(t.seg, o); const ras = rasterizza(rot, res, 0, 0); ras.dil = dilata(ras, dGap); f = { key, o, rot, ras }; forme.set(key, f); }
+      return f;
     };
-    const misura = (t, strat) => {
-      const r0 = rasDi(t, t.angoli[0]), bb = ingombro(t.seg);
-      if (strat === 'lunghezza') return Math.max(bb.w, bb.h) * 1e6 + r0.area;
-      if (strat === 'larghezza') return Math.min(bb.w, bb.h) * 1e6 + r0.area;
-      if (strat === 'ingombro') return bb.w * bb.h;
-      return r0.area;
+    const modello = (def) => { const k = def.uid + '|' + res; let m = modelli.get(k); if (!m) { m = modelloLastra(def, cfg, res); modelli.set(k, m); } return m; };
+    const aree = new Map();
+    const areaT = (t) => { if (!aree.has(t.id)) aree.set(t.id, forma(t, t.orient[0]).ras.area); return aree.get(t.id); };
+    const misure = {
+      area: t => areaT(t),
+      lunghezza: t => { const b = bbT.get(t.id); return Math.max(b.w, b.h) * 1e6 + areaT(t); },
+      larghezza: t => { const b = bbT.get(t.id); return Math.min(b.w, b.h) * 1e6 + areaT(t); },
+      ingombro: t => { const b = bbT.get(t.id); return b.w * b.h; }
     };
-    const strategie = cfg.strategie && cfg.strategie.length ? cfg.strategie : ['area'];
-    let migliore = null;
-    for (let si = 0; si < strategie.length; si++) {
-      const ordinati = tipi.filter(t => t.qta > 0).slice().sort((a, b) => misura(b, strategie[si]) - misura(a, strategie[si]));
-      const istanze = []; for (const t of ordinati) for (let q = 0; q < t.qta; q++) istanze.push(t);
-      const lastre = [], nonPiazzati = [];
+    const fisse = ['area', 'lunghezza', 'larghezza', 'ingombro'];
+    const istanzeDa = (chiave) => {
+      const ord = tipi.filter(t => t.qta > 0).map(t => ({ t, k: chiave(t) })).sort((a, b) => b.k - a.k);
+      const ist = []; for (const x of ord) for (let q = 0; q < x.t.qta; q++) ist.push(x.t);
+      return ist;
+    };
+    const t0 = ora(), durata = Math.max(0, cfg.tempo || 0) * 1000;
+    let migliore = null, giro = 0, kPosa = 1;   // punteggio riga = R + kPosa*nr (1 = finisci presto, 0 = comincia presto)
+    const frazione = (ii, n) => durata > 0 ? Math.min(1, (ora() - t0) / durata) : Math.min(1, (giro - 1 + ii / Math.max(1, n)) / fisse.length);
+
+    for (;;) {
+      let chiave;
+      if (giro < fisse.length) chiave = misure[fisse[giro]];
+      else {
+        if (ora() - t0 >= durata) break;
+        const al = 0.4 + Math.random() * 1.2, be = Math.random() * 1.5, rumore = 0.4 * Math.random();
+        const rnd = new Map(tipi.map(t => [t.id, 1 + rumore * (Math.random() * 2 - 1)]));
+        // «chi resta fuori va per primo»: i tipi finiti sull'ultima lastra (o rimasti fuori) passano in testa
+        const avanti = new Set();
+        if (migliore && Math.random() < 0.5) {
+          const ult = migliore.lastre.length > 1 ? migliore.lastre[migliore.lastre.length - 1] : null;
+          if (ult) ult.pezzi.forEach(p => avanti.add(p.id));
+          for (const t of tipi) if (migliore.nonPiazzati.indexOf(t.nome) >= 0) avanti.add(t.id);
+        }
+        chiave = t => { const b = bbT.get(t.id); return Math.pow(areaT(t), al) * Math.pow(Math.max(b.w, b.h), be) * rnd.get(t.id) * (avanti.has(t.id) ? 1e9 : 1); };
+      }
+      giro++;
+      // tentativi casuali: varia anche la griglia di ricerca (la resa non cresce con la finezza, cambia e basta)
+      res = giro <= fisse.length ? cfg.res : Math.max(0.5, Math.round(cfg.res * [0.7, 1, 1.4][Math.floor(Math.random() * 3)] * 10) / 10);
+      if (maxArea / (res * res) > 9e6) res = cfg.res;          // memoria: niente griglie fini su lastre enormi
+      dGap = celleDistanza(rObs, res);
+      kPosa = giro <= fisse.length ? 1 : [1, 1, 0.5, 0][Math.floor(Math.random() * 4)];
+      const ris = await esegui(istanzeDa(chiave));
+      if (!ris) break;                                   // fermato dall'utente
+      ris.giro = giro;
+      if (!migliore || meglio(ris, migliore)) migliore = ris;
+      if (onProg) onProg({ giro, frac: frazione(1, 1), migliore });
+      if (ctrl && ctrl.stop) break;
+    }
+    if (migliore) migliore.tentativi = giro;
+    return migliore;
+
+    async function esegui(istanze) {
+      const tutte = [], aperte = [], usate = new Map(), nonPiazzati = [];
       for (let ii = 0; ii < istanze.length; ii++) {
         const t = istanze[ii];
         let fatto = false;
-        for (const sh of lastre) if (provaSu(sh, t)) { fatto = true; break; }
+        for (const sh of aperte) if (provaSu(sh, t)) { fatto = true; break; }
         if (!fatto) {
-          const sh = nuovaLastra(cfg.L, cfg.W, res, cfg.margine);
-          if (provaSu(sh, t)) lastre.push(sh);
-          else nonPiazzati.push(t.nome);
+          for (const def of cfg.lastre) {
+            if ((usate.get(def.uid) || 0) >= def.qta) continue;
+            const md = modello(def);
+            if (!t.orient.some(o => { const r = forma(t, o).ras; return r.nr <= md.Lc && r.nc <= md.Wc; })) continue;
+            const sh = nuovaLastra(def, md, cfg);
+            if (provaSu(sh, t)) {
+              usate.set(def.uid, (usate.get(def.uid) || 0) + 1);
+              aperte.push(sh); tutte.push(sh); fatto = true;
+              if (aperte.length > 3) { const v = aperte.shift(); v.occ = v.free = v.occR = null; v.minR = null; }   // memoria
+              break;
+            }
+          }
+          if (!fatto) nonPiazzati.push(t.nome);
         }
         const pz = pausa();
-        if (pz) { if (onProg) onProg(si + 1, strategie.length, ii + 1, istanze.length); await pz; }
+        if (pz) {
+          if (onProg) onProg({ giro, pezzo: ii + 1, di: istanze.length, frac: frazione(ii + 1, istanze.length), migliore });
+          await pz;
+          if (ctrl && ctrl.stop && migliore) return null;
+        }
       }
-      const ris = {
-        strategia: strategie[si], nonPiazzati,
-        lastre: lastre.map(sh => {
-          let usata = 0, area = 0;
-          const pezzi = sh.pezzi.map(p => {
-            usata = Math.max(usata, (p.R + p.ras.nr) * res);
-            area += p.ras.area;
-            return { id: p.t.id, nome: p.t.nome, ang: p.ang, tx: p.R * res - p.ras.minx, ty: p.C * res - p.ras.miny,
-                     bx: p.R * res, by: p.C * res, bw: p.ras.nr * res, bh: p.ras.nc * res };
-          });
-          return { L: sh.L, W: sh.W, pezzi, usata: Math.min(sh.L, usata), area, utilizzo: area / (sh.L * sh.W) };
-        })
-      };
-      if (!migliore || meglio(ris, migliore)) migliore = ris;
+      const lastre = tutte.map(sh => {
+        let usata = 0, area = 0;
+        for (const p of sh.pezzi) { if (p.bb.x1 > usata) usata = p.bb.x1; area += p.area; }
+        return { uid: sh.def.uid, nome: sh.def.nome, tipo: sh.def.tipo, L: sh.def.L, W: sh.def.W, seg: sh.def.seg, ents: sh.def.ents, areaLastra: sh.def.area,
+                 pezzi: sh.pezzi.map(p => ({ id: p.id, nome: p.nome, a: p.o.a, m: p.o.m, tx: p.tx, ty: p.ty, bb: p.bb, P: p.P })),
+                 usata: Math.min(sh.def.L, usata), area, utilizzo: area / sh.def.area };
+      });
+      let costo = 0; for (const l of lastre) costo += l.areaLastra * (l.tipo === 'dxf' ? 0.3 : 1);   // gli avanzi "costano" meno
+      return { lastre, nonPiazzati, costo };
     }
-    return migliore;
 
     function provaSu(sh, t) {
       let best = null;
-      for (const ang of t.angoli) {
-        const r = rasDi(t, ang);
+      for (const o of t.orient) {
+        const f = forma(t, o), r = f.ras;
         if (r.nr > sh.Lc || r.nc > sh.Wc) continue;
-        const key = t.id + '|' + ang, start = sh.minR.has(key) ? sh.minR.get(key) : 0;
+        const start = sh.minR.has(f.key) ? sh.minR.get(f.key) : 0;
         if (start === Infinity) continue;
-        const pos = cerca(sh, r, start);
-        if (!pos) { sh.minR.set(key, Infinity); continue; }
-        sh.minR.set(key, pos.R);
-        const punteggio = (pos.R + r.nr) * 1e6 + (pos.C + r.nc);
-        if (!best || punteggio < best.punteggio) best = { punteggio, ang, r, pos };
+        // per battere il migliore serve un punteggio di riga (R + kPosa*nr) non peggiore
+        const limR = best ? Math.floor(best.riga - kPosa * r.nr + 1e-9) : undefined;
+        if (limR !== undefined && start > limR) continue;
+        const pos = cerca(sh, r, start, limR);
+        if (!pos) {
+          // ricerca completa senza esito = qui non entrera' piu' (la lastra si riempie soltanto)
+          if (limR === undefined || limR >= sh.Lc - r.nr) sh.minR.set(f.key, Infinity);
+          else sh.minR.set(f.key, Math.max(start, limR + 1));
+          continue;
+        }
+        sh.minR.set(f.key, pos.R);
+        const riga = pos.R + kPosa * r.nr, punteggio = riga * 1e6 + (pos.C + r.nc);
+        if (!best || punteggio < best.punteggio) best = { punteggio, riga, f, pos };
       }
       if (!best) return false;
-      piazza(sh, best.r, best.pos.R, best.pos.C);
-      sh.pezzi.push({ t, ang: best.ang, R: best.pos.R, C: best.pos.C, ras: best.r });
+      const f = best.f;
+      // posizione reale in mm, poi assestamento esatto verso l'angolo (x, y, x, y)
+      let tx = best.pos.R * res - f.ras.minx, ty = best.pos.C * res - f.ras.miny;
+      const P = new Float64Array(f.rot.length);
+      for (let i = 0; i < P.length; i += 2) { P[i] = f.rot[i] + tx; P[i + 1] = f.rot[i + 1] + ty; }
+      const bb = ingombro(P);
+      let mosso = false;
+      for (const asse of [0, 1, 0, 1]) {
+        const s = scorri(sh, P, bb, asse);
+        if (s <= 0.002) continue;
+        mosso = true;
+        for (let i = asse; i < P.length; i += 2) P[i] -= s;
+        if (asse === 0) { tx -= s; bb.x0 -= s; bb.x1 -= s; } else { ty -= s; bb.y0 -= s; bb.y1 -= s; }
+      }
+      let ras = f.ras, R = best.pos.R, C = best.pos.C;
+      if (mosso) {
+        const wx = tx + f.ras.minx, wy = ty + f.ras.miny;
+        R = Math.floor(wx / res + 1e-9); C = Math.floor(wy / res + 1e-9);
+        ras = rasterizza(f.rot, res, wx - R * res, wy - C * res);
+        ras.dil = dilata(ras, dGap);
+      }
+      piazza(sh, ras, R, C);
+      sh.pezzi.push({ id: t.id, nome: t.nome, o: f.o, tx, ty, bb, P, area: f.ras.area });
+      sh.ost.push({ seg: P, bb, r: rObs });
       return true;
     }
   }
 
   function meglio(a, b) {
     if (a.nonPiazzati.length !== b.nonPiazzati.length) return a.nonPiazzati.length < b.nonPiazzati.length;
-    if (a.lastre.length !== b.lastre.length) return a.lastre.length < b.lastre.length;
+    if (Math.abs(a.costo - b.costo) > 1) return a.costo < b.costo;
     const ua = a.lastre.length ? a.lastre[a.lastre.length - 1].usata : 0, ub = b.lastre.length ? b.lastre[b.lastre.length - 1].usata : 0;
     return ua < ub - 1e-6;
   }
 
   // ---------------- trasformazioni e scrittura DXF ----------------
-  function trasformaEnt(e, ang, tx, ty) {
-    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R);
-    const P = (x, y) => [x * c - y * s + tx, x * s + y * c + ty];
+  function trasformaEnt(e, o, tx, ty) {
+    const c = Math.cos(o.a * D2R), s = Math.sin(o.a * D2R), k = o.m ? -1 : 1;
+    const P = (x, y) => { x *= k; return [x * c - y * s + tx, x * s + y * c + ty]; };
     if (e.t === 'L') { const a = P(e.x1, e.y1), b = P(e.x2, e.y2); return { t: 'L', x1: a[0], y1: a[1], x2: b[0], y2: b[1] }; }
     const q = P(e.cx, e.cy);
     if (e.t === 'C') return { t: 'C', cx: q[0], cy: q[1], r: e.r };
-    return { t: 'A', cx: q[0], cy: q[1], r: e.r, a0: e.a0 + ang, a1: e.a1 + ang };
+    let a0 = e.a0, a1 = e.a1;
+    if (o.m) { const n0 = 180 - a1, n1 = 180 - a0; a0 = n0; a1 = n1; }   // lo specchio inverte il verso dell'arco
+    return { t: 'A', cx: q[0], cy: q[1], r: e.r, a0: a0 + o.a, a1: a1 + o.a };
   }
 
-  function trasformaSeg(seg, ang, tx, ty) {
-    const c = Math.cos(ang * D2R), s = Math.sin(ang * D2R), o = new Float64Array(seg.length);
-    for (let i = 0; i < seg.length; i += 2) { o[i] = seg[i] * c - seg[i + 1] * s + tx; o[i + 1] = seg[i] * s + seg[i + 1] * c + ty; }
-    return o;
+  function trasformaSeg(seg, o, tx, ty) {
+    const r = orienta(seg, o);
+    for (let i = 0; i < r.length; i += 2) { r[i] += tx; r[i + 1] += ty; }
+    return r;
   }
 
   const N = (v) => (Math.round(v * 10000) / 10000).toString();
-  const norm360 = (a) => { a = a % 360; if (a < 0) a += 360; return a; };
 
-  // lastra: {L, W, pezzi:[{id, nome, ang, tx, ty, bx, by, bw, bh}]}; entPerId: id -> ents
+  // lastra: {tipo, L, W, ents? (contorno avanzo), pezzi:[{id, nome, a, m, tx, ty, bb}]}; entPerId: id -> ents
   function scriviDxfLastra(lastra, entPerId, opz) {
     const o = [];
     const p = (c, v) => { o.push(String(c)); o.push(String(v)); };
@@ -612,19 +851,23 @@ const NestCore = (function () {
     p(0, 'ENDSEC');
     p(0, 'SECTION'); p(2, 'ENTITIES');
     const lin = (x1, y1, x2, y2, lay) => { p(0, 'LINE'); p(8, lay); p(10, N(x1)); p(20, N(y1)); p(11, N(x2)); p(21, N(y2)); };
-    // contorno lastra
-    lin(0, 0, lastra.L, 0, 'LASTRA'); lin(lastra.L, 0, lastra.L, lastra.W, 'LASTRA');
-    lin(lastra.L, lastra.W, 0, lastra.W, 'LASTRA'); lin(0, lastra.W, 0, 0, 'LASTRA');
+    const ent = (t, lay) => {
+      if (t.t === 'L') lin(t.x1, t.y1, t.x2, t.y2, lay);
+      else if (t.t === 'C') { p(0, 'CIRCLE'); p(8, lay); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); }
+      else { p(0, 'ARC'); p(8, lay); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); p(50, N(norm360(t.a0))); p(51, N(norm360(t.a1))); }
+    };
+    if (lastra.tipo === 'dxf' && lastra.ents) for (const e of lastra.ents) ent(e, 'LASTRA');
+    else {
+      lin(0, 0, lastra.L, 0, 'LASTRA'); lin(lastra.L, 0, lastra.L, lastra.W, 'LASTRA');
+      lin(lastra.L, lastra.W, 0, lastra.W, 'LASTRA'); lin(0, lastra.W, 0, 0, 'LASTRA');
+    }
     for (const pz of lastra.pezzi) {
-      for (const e of entPerId[pz.id]) {
-        const t = trasformaEnt(e, pz.ang, pz.tx, pz.ty);
-        if (t.t === 'L') lin(t.x1, t.y1, t.x2, t.y2, 'TAGLIO');
-        else if (t.t === 'C') { p(0, 'CIRCLE'); p(8, 'TAGLIO'); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); }
-        else { p(0, 'ARC'); p(8, 'TAGLIO'); p(10, N(t.cx)); p(20, N(t.cy)); p(40, N(t.r)); p(50, N(norm360(t.a0))); p(51, N(norm360(t.a1))); }
-      }
+      const or = { a: pz.a, m: pz.m };
+      for (const e of entPerId[pz.id]) ent(trasformaEnt(e, or, pz.tx, pz.ty), 'TAGLIO');
       if (opz && opz.nomi) {
-        const h = Math.max(4, Math.min(25, Math.min(pz.bw, pz.bh) * 0.25));
-        const cx = pz.bx + pz.bw / 2, cy = pz.by + pz.bh / 2;
+        const bw = pz.bb.x1 - pz.bb.x0, bh = pz.bb.y1 - pz.bb.y0;
+        const h = Math.max(4, Math.min(25, Math.min(bw, bh) * 0.25));
+        const cx = (pz.bb.x0 + pz.bb.x1) / 2, cy = (pz.bb.y0 + pz.bb.y1) / 2;
         p(0, 'TEXT'); p(8, 'NOMI'); p(10, N(cx)); p(20, N(cy)); p(40, N(h)); p(1, pz.nome.replace(/[\r\n]/g, ' ')); p(72, 1); p(11, N(cx)); p(21, N(cy)); p(73, 2);
       }
     }
@@ -632,15 +875,20 @@ const NestCore = (function () {
     return o.join('\r\n') + '\r\n';
   }
 
-  function angoliDa(modo, passo) {
-    if (modo === 'fissa') return [0];
-    if (modo === '180') return [0, 180];
-    if (modo === '90') return [0, 90, 180, 270];
-    if (modo === 'libera') { const st = Math.max(1, Math.min(90, passo || 15)); const a = []; for (let x = 0; x < 360 - 1e-9; x += st) a.push(Math.round(x * 1000) / 1000); return a; }
-    return null;
+  // avanzo da DXF: geometria spostata con l'angolo dell'ingombro in (0,0)
+  function preparaAvanzo(testo) {
+    const pr = parseDxf(testo);
+    if (!pr.ents.length) return { errore: 'nessuna geometria nel DXF' };
+    const seg0 = segmenta(pr.ents, TOL), bb = ingombro(seg0);
+    const o0 = { a: 0, m: false };
+    const ents = pr.ents.map(e => trasformaEnt(e, o0, -bb.x0, -bb.y0));
+    const seg = trasformaSeg(seg0, o0, -bb.x0, -bb.y0);
+    const area = rasterizza(seg, 1, 0, 0).area;
+    if (area < 1000) return { errore: 'il contorno non e\' chiuso o e\' troppo piccolo' };
+    return { ents, seg, L: bb.w, W: bb.h, area, avvisi: pr.avvisi };
   }
 
-  // ricompone i segmenti in anelli chiusi (per colorare il pezzo pieno nell'anteprima)
+  // ricompone i segmenti in anelli chiusi (per colorare i pezzi nell'anteprima)
   function anelli(seg) {
     const k = (x, y) => Math.round(x * 100) + ',' + Math.round(y * 100);
     const da = new Map(), usato = new Uint8Array(seg.length / 4);
@@ -666,7 +914,8 @@ const NestCore = (function () {
     return out;
   }
 
-  return { parseDxf, segmenta, ingombro, rasterizza, dilata, nest, scriviDxfLastra, trasformaSeg, angoliDa, anelli };
+  return { TOL, parseDxf, segmenta, ingombro, orienta, orientamenti, rasterizza, dilata, celleDistanza, nest,
+           scriviDxfLastra, trasformaSeg, trasformaEnt, preparaAvanzo, anelli };
 })();
 if (typeof module !== 'undefined') module.exports = NestCore;
 </script>
@@ -680,14 +929,19 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (v, d) => Number(v).toLocaleString('it-IT', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
-  const S = { cartelle: [], parti: [], ris: null, prossimoId: 1 };
+  const S = { cartelle: [], parti: [], ris: null, prossimoId: 1, lastre: {}, uid: 1, ctrl: null };
   const LS = {
     get(k) { try { return JSON.parse(localStorage.getItem('nesting.' + k)); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem('nesting.' + k, JSON.stringify(v)); } catch (e) { } }
   };
   const ETICH_ROT = { '': 'come sopra', fissa: 'fissa 0°', '180': '0°/180°', '90': 'ogni 90°', libera: 'libera' };
+  const ETICH_SPEC = { '': 'come sopra', no: 'no', si: 'sì' };
 
   function msg(dove, tipo, html) { $(dove).innerHTML = html ? '<div class="' + tipo + '">' + html + '</div>' : ''; }
+
+  // numero e colore stabili per tipo di pezzo (stesso numero in tabella, lastre e legenda)
+  function numero(id) { return S.parti.findIndex(x => x.id === id) + 1; }
+  function colore(id) { const h = (numero(id) * 137.508) % 360; return 'hsl(' + h.toFixed(0) + ' 60% 70%)'; }
 
   // ---------- apertura cartelle ----------
   async function apriCartella(aggiungi) {
@@ -741,12 +995,12 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       const pr = NestCore.parseDxf(f.testo);
       if (!pr.ents.length) { avvisi.push('<b>' + esc(base) + '</b>: nessuna geometria utile, saltato'); continue; }
       for (const a of pr.avvisi) avvisi.push('<b>' + esc(base) + '</b>: ' + esc(a));
-      const seg = NestCore.segmenta(pr.ents, 0.05);
+      const seg = NestCore.segmenta(pr.ents, NestCore.TOL);
       const bb = NestCore.ingombro(seg);
       const info = distinta[base.toLowerCase()];
       const nomeVis = S.parti.some(p => p.nome === base) ? cartella + ' / ' + base : base;
       S.parti.push({ id: S.prossimoId++, nome: nomeVis, ents: pr.ents, seg, w: bb.w, h: bb.h,
-        qta: info && info.q > 0 ? info.q : 1, spessore: info && info.sp ? info.sp.replace('.', ',') : '', rot: '', incl: true, daDistinta: !!info });
+        qta: info && info.q > 0 ? info.q : 1, spessore: info && info.sp ? info.sp.replace('.', ',') : '', rot: '', spec: '', incl: true });
       aggiunti++;
     }
     const conDistinta = !!csv;
@@ -760,25 +1014,28 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   }
 
   // ---------- tabella pezzi ----------
-  function miniSvg(p) {
-    const m = Math.max(p.w, p.h) * 0.05 + 0.5, bb = NestCore.ingombro(p.seg);
+  function miniSvg(seg) {
+    const bb = NestCore.ingombro(seg), m = Math.max(bb.w, bb.h) * 0.05 + 0.5;
     let d = '';
-    for (let i = 0; i < p.seg.length; i += 4) d += 'M' + p.seg[i].toFixed(1) + ' ' + (-p.seg[i + 1]).toFixed(1) + 'L' + p.seg[i + 2].toFixed(1) + ' ' + (-p.seg[i + 3]).toFixed(1);
+    for (let i = 0; i < seg.length; i += 4) d += 'M' + seg[i].toFixed(1) + ' ' + (-seg[i + 1]).toFixed(1) + 'L' + seg[i + 2].toFixed(1) + ' ' + (-seg[i + 3]).toFixed(1);
     return '<svg viewBox="' + (bb.x0 - m).toFixed(1) + ' ' + (-bb.y1 - m).toFixed(1) + ' ' + (bb.w + 2 * m).toFixed(1) + ' ' + (bb.h + 2 * m).toFixed(1) + '" preserveAspectRatio="xMidYMid meet"><path d="' + d + '" fill="none" stroke="#333" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>';
   }
 
+  const opzioni = (diz, val) => Object.keys(diz).map(k => '<option value="' + k + '"' + (val === k ? ' selected' : '') + '>' + diz[k] + '</option>').join('');
+
   function disegnaTabella() {
     if (!S.parti.length) { $('tab-parti').innerHTML = ''; return; }
-    let h = '<table><thead><tr><th></th><th></th><th>Pezzo</th><th>Q.tà</th><th>Spessore (mm)</th><th>Ingombro (mm)</th><th>Rotazione</th></tr></thead><tbody>';
+    let h = '<table><thead><tr><th></th><th></th><th>Pezzo</th><th>Q.tà</th><th>Spessore (mm)</th><th>Ingombro (mm)</th><th>Rotazione</th><th>Specchio</th></tr></thead><tbody>';
     for (const p of S.parti) {
       h += '<tr data-id="' + p.id + '"' + (p.incl ? '' : ' style="opacity:.45"') + '>' +
         '<td><input type="checkbox" data-k="incl"' + (p.incl ? ' checked' : '') + ' title="Includi nel nesting"></td>' +
-        '<td class="mini">' + miniSvg(p) + '</td>' +
+        '<td class="mini">' + miniSvg(p.seg) + '</td>' +
         '<td><b>' + numero(p.id) + '</b> &nbsp;' + esc(p.nome) + '</td>' +
         '<td><input type="number" class="q" min="0" step="1" data-k="qta" value="' + p.qta + '"></td>' +
         '<td><input type="text" class="sp' + (p.spessore ? '' : ' vuoto') + '" data-k="spessore" value="' + esc(p.spessore) + '" placeholder="es. 19"></td>' +
         '<td>' + fmt(p.w, 1) + ' × ' + fmt(p.h, 1) + '</td>' +
-        '<td><select data-k="rot">' + Object.keys(ETICH_ROT).map(k => '<option value="' + k + '"' + (p.rot === k ? ' selected' : '') + '>' + ETICH_ROT[k] + '</option>').join('') + '</select></td>' +
+        '<td><select data-k="rot">' + opzioni(ETICH_ROT, p.rot) + '</select></td>' +
+        '<td><select data-k="spec">' + opzioni(ETICH_SPEC, p.spec) + '</select></td>' +
         '</tr>';
     }
     h += '</tbody></table>';
@@ -793,10 +1050,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     else if (k === 'qta') p.qta = Math.max(0, parseInt(ev.target.value, 10) || 0);
     else if (k === 'spessore') { p.spessore = ev.target.value.trim(); ev.target.classList.toggle('vuoto', !p.spessore); }
     else if (k === 'rot') p.rot = ev.target.value;
+    else if (k === 'spec') p.spec = ev.target.value;
     disegnaGruppi();
   });
 
-  // ---------- gruppi per spessore ----------
+  // ---------- gruppi per spessore e loro lastre ----------
   function gruppi() {
     const g = new Map();
     for (const p of S.parti) {
@@ -809,32 +1067,90 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   }
   const etichSp = (sp) => sp ? sp + ' mm' : 'spessore non indicato';
 
+  function lastreDi(sp) {
+    if (!S.lastre[sp]) {
+      const salv = LS.get('formati.' + sp);
+      let arr;
+      if (Array.isArray(salv) && salv.length) arr = salv.map(f => ({ uid: S.uid++, tipo: 'rett', nome: f.nome || '', L: f.L || '', W: f.W || '', qta: f.qta || '' }));
+      else { const v = LS.get('lastra.' + sp) || {}; arr = [{ uid: S.uid++, tipo: 'rett', nome: '', L: v.L || '', W: v.W || '', qta: '' }]; }
+      S.lastre[sp] = arr;
+    }
+    return S.lastre[sp];
+  }
+  function salvaFormati(sp) {
+    LS.set('formati.' + sp, lastreDi(sp).filter(l => l.tipo === 'rett').map(l => ({ nome: l.nome, L: l.L, W: l.W, qta: l.qta })));
+  }
+
   function disegnaGruppi() {
-    const vecchi = {};
-    document.querySelectorAll('#tab-gruppi tr[data-sp]').forEach(tr => {
-      vecchi[tr.dataset.sp] = { L: tr.querySelector('[data-k=L]').value, W: tr.querySelector('[data-k=W]').value };
-    });
     const gg = gruppi();
     if (!gg.length) { $('tab-gruppi').innerHTML = '<div class="nota">Nessun pezzo incluso.</div>'; return; }
-    let h = '<table><thead><tr><th>Spessore</th><th>Pezzi</th><th>Lastra: lunghezza × larghezza (mm)</th></tr></thead><tbody>';
+    let h = '';
     for (const [sp, pp] of gg) {
-      const salv = vecchi[sp] || LS.get('lastra.' + sp) || {};
       const nPz = pp.reduce((s, p) => s + p.qta, 0);
-      h += '<tr data-sp="' + esc(sp) + '"><td><b>' + esc(etichSp(sp)) + '</b></td><td>' + nPz + ' pz (' + pp.length + ' tipi)</td>' +
-        '<td><input type="number" class="mm' + (salv.L ? '' : ' vuoto') + '" min="1" data-k="L" value="' + esc(salv.L || '') + '" placeholder="lunghezza"> × ' +
-        '<input type="number" class="mm' + (salv.W ? '' : ' vuoto') + '" min="1" data-k="W" value="' + esc(salv.W || '') + '" placeholder="larghezza"></td></tr>';
+      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>Spessore ' + esc(etichSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + ' tipi)</div>' +
+        '<table><thead><tr><th>Nome lastra</th><th>Misure (mm)</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
+      lastreDi(sp).forEach((l, i) => {
+        h += '<tr data-uid="' + l.uid + '"><td><input type="text" data-k="nome" value="' + esc(l.nome) + '" placeholder="' + (l.tipo === 'dxf' ? 'avanzo' : 'es. multistrato') + '" style="width:160px"></td>';
+        if (l.tipo === 'rett') h += '<td><input type="number" class="mm' + (+l.L > 0 ? '' : ' vuoto') + '" min="1" data-k="L" value="' + esc(l.L) + '" placeholder="lunghezza"> × <input type="number" class="mm' + (+l.W > 0 ? '' : ' vuoto') + '" min="1" data-k="W" value="' + esc(l.W) + '" placeholder="larghezza"></td>';
+        else h += '<td><span class="mini-l">' + miniSvg(l.seg) + '</span> avanzo DXF · ingombro ' + fmt(l.L) + ' × ' + fmt(l.W) + '</td>';
+        h += '<td><input type="number" class="q" min="0" step="1" data-k="qta" value="' + esc(l.qta) + '" placeholder="∞" title="Vuoto = illimitate"></td>' +
+          '<td style="white-space:nowrap">' + (i > 0 ? '<button class="btn mini" data-az="su" title="Usala prima delle altre">↑</button> ' : '') +
+          '<button class="btn mini" data-az="via" title="Togli">🗑</button></td></tr>';
+      });
+      h += '</tbody></table><div class="riga" style="margin-top:6px"><button class="btn mini" data-az="piu-rett">➕ formato lastra</button>' +
+        '<button class="btn mini" data-az="piu-dxf">➕ avanzo da DXF</button>' +
+        '<span class="piccolo">Le lastre si usano nell\'ordine della lista: metti in cima avanzi e lastre già iniziate. Disponibili vuoto = illimitate.</span></div></div>';
     }
-    h += '</tbody></table>';
     $('tab-gruppi').innerHTML = h;
   }
-  $('tab-gruppi').addEventListener('input', (ev) => { if (ev.target.dataset.k) ev.target.classList.toggle('vuoto', !(parseFloat(ev.target.value) > 0)); });
 
+  function lastraDaEvento(ev) {
+    const g = ev.target.closest('.grp[data-sp]'); if (!g) return {};
+    const sp = g.dataset.sp, tr = ev.target.closest('tr[data-uid]');
+    const arr = lastreDi(sp);
+    return { sp, arr, l: tr ? arr.find(x => x.uid === +tr.dataset.uid) : null };
+  }
+
+  $('tab-gruppi').addEventListener('input', (ev) => {
+    const k = ev.target.dataset.k; if (!k) return;
+    const { sp, l } = lastraDaEvento(ev); if (!l) return;
+    l[k] = ev.target.value.trim();
+    if (k === 'L' || k === 'W') ev.target.classList.toggle('vuoto', !(parseFloat(ev.target.value) > 0));
+    salvaFormati(sp);
+  });
+
+  $('tab-gruppi').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-az]'); if (!b) return;
+    const { sp, arr, l } = lastraDaEvento(ev);
+    const az = b.dataset.az;
+    if (az === 'piu-rett') arr.push({ uid: S.uid++, tipo: 'rett', nome: '', L: '', W: '', qta: '' });
+    else if (az === 'piu-dxf') { $('file-avanzo').dataset.sp = sp; $('file-avanzo').click(); return; }
+    else if (az === 'su' && l) { const i = arr.indexOf(l); if (i > 0) { arr.splice(i, 1); arr.splice(i - 1, 0, l); } }
+    else if (az === 'via' && l) arr.splice(arr.indexOf(l), 1);
+    salvaFormati(sp); disegnaGruppi();
+  });
+
+  $('file-avanzo').addEventListener('change', async (ev) => {
+    const f = ev.target.files[0], sp = ev.target.dataset.sp; ev.target.value = '';
+    if (!f) return;
+    const av = NestCore.preparaAvanzo(await f.text());
+    if (av.errore) { msg('msg-imp', 'errore', 'Avanzo «' + esc(f.name) + '»: ' + esc(av.errore) + '.'); return; }
+    msg('msg-imp', '', '');
+    lastreDi(sp).unshift({ uid: S.uid++, tipo: 'dxf', nome: f.name.replace(/\.dxf$/i, ''), L: av.L, W: av.W, qta: '1', ents: av.ents, seg: av.seg, area: av.area });
+    disegnaGruppi();
+  });
+
+  // ---------- preferenze ----------
   function caricaPreferenze() {
     const pr = LS.get('pref') || {};
     if ($('i-gap').value === '' && pr.gap != null) $('i-gap').value = pr.gap;
     if ($('i-marg').value === '' && pr.marg != null) $('i-marg').value = pr.marg;
     if (!$('i-rot').value && pr.rot) $('i-rot').value = pr.rot;
     if ($('i-passo').value === '') $('i-passo').value = pr.passo || 15;
+    if ($('i-toll').value === '') { $('i-toll').value = pr.toll != null ? pr.toll : 3; $('i-toll-on').checked = pr.tollOn != null ? pr.tollOn : true; }
+    if (pr.spec != null && !caricaPreferenze.fatto) $('i-spec').checked = pr.spec;
+    if (pr.tempo != null && !caricaPreferenze.fatto) $('i-tempo').value = String(pr.tempo);
+    caricaPreferenze.fatto = true;
     $('w-passo').hidden = $('i-rot').value !== 'libera';
   }
   $('i-rot').addEventListener('change', () => { $('w-passo').hidden = $('i-rot').value !== 'libera'; });
@@ -844,80 +1160,110 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     const errori = [];
     const gap = parseFloat($('i-gap').value), marg = parseFloat($('i-marg').value);
     const rot = $('i-rot').value, passo = parseInt($('i-passo').value, 10);
+    const tollOn = $('i-toll-on').checked, toll = parseFloat($('i-toll').value), spec = $('i-spec').checked;
+    const tempo = parseInt($('i-tempo').value, 10) || 0;
     if (!(gap >= 0)) errori.push('indica la <b>distanza minima tra i pezzi</b>');
     if (!(marg >= 0)) errori.push('indica il <b>margine dal bordo</b>');
     if (!rot) errori.push('scegli la <b>rotazione dei pezzi</b>');
     if (rot === 'libera' && !(passo >= 1 && passo <= 90)) errori.push('il <b>passo di rotazione</b> va da 1 a 90°');
+    if (tollOn && !(toll > 0 && toll <= 10)) errori.push('la <b>tolleranza di rotazione</b> va da 0,5 a 10°');
     const gg = gruppi();
     if (!gg.length) errori.push('nessun pezzo incluso');
-    const lastre = {};
-    document.querySelectorAll('#tab-gruppi tr[data-sp]').forEach(tr => {
-      const L = parseFloat(tr.querySelector('[data-k=L]').value), W = parseFloat(tr.querySelector('[data-k=W]').value);
-      lastre[tr.dataset.sp] = { L, W };
-      if (!(L > 0 && W > 0)) errori.push('indica la lastra per lo spessore <b>' + esc(etichSp(tr.dataset.sp)) + '</b>');
-    });
-    if (errori.length) { msg('msg-imp', 'errore', 'Prima di calcolare: ' + errori.join(' · ')); return; }
+    const defsPer = {};
+    for (const [sp] of gg) {
+      const defs = [];
+      for (const l of lastreDi(sp)) {
+        const qta = String(l.qta).trim() === '' ? Infinity : Math.max(0, parseInt(l.qta, 10) || 0);
+        if (l.tipo === 'rett') {
+          let L = parseFloat(l.L), W = parseFloat(l.W);
+          if (!(L > 0 && W > 0)) { errori.push('completa le misure della lastra per lo spessore <b>' + esc(etichSp(sp)) + '</b> (o toglila)'); continue; }
+          if (W > L) { const t = L; L = W; W = t; }     // lunghezza = lato lungo
+          defs.push({ uid: l.uid, tipo: 'rett', nome: l.nome || ('lastra ' + fmt(L) + '×' + fmt(W)), L, W, area: L * W, qta });
+        } else defs.push({ uid: l.uid, tipo: 'dxf', nome: l.nome || 'avanzo', L: l.L, W: l.W, seg: l.seg, ents: l.ents, area: l.area, qta });
+      }
+      if (!defs.length) errori.push('aggiungi almeno una lastra per lo spessore <b>' + esc(etichSp(sp)) + '</b>');
+      defsPer[sp] = defs;
+    }
+    if (errori.length) { msg('msg-imp', 'errore', 'Prima di calcolare: ' + [...new Set(errori)].join(' · ')); return; }
     msg('msg-imp', '', '');
-    LS.set('pref', { gap, marg, rot, passo });
-    for (const sp in lastre) LS.set('lastra.' + sp, lastre[sp]);
+    LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo });
 
-    $('b-calcola').disabled = true; $('barra').hidden = false;
+    $('b-calcola').disabled = true; $('b-ferma').hidden = false; $('b-ferma').disabled = false; $('barra').hidden = false;
+    $('b-ferma').textContent = tempo > 0 ? '■ Ferma e tieni il migliore' : '■ Ferma';
+    S.ctrl = { stop: false }; S.clic = 0; S.tempo = tempo;
+    let ottimizza = tempo > 0;
     const barra = $('barra').firstElementChild;
     const risultati = [];
     const t0 = performance.now();
+    const totPz = gg.reduce((s, [, pp]) => s + pp.reduce((a, p) => a + p.qta, 0), 0);
     try {
       for (let gi = 0; gi < gg.length; gi++) {
-        const [sp, pp] = gg[gi];
-        let { L, W } = lastre[sp];
-        if (W > L) { const t = L; L = W; W = t; }          // lunghezza = lato lungo
-        const res = (L * W <= 8e6) ? 1 : 2;
-        const tipi = pp.map(p => ({ id: p.id, nome: p.nome, seg: p.seg, qta: p.qta, angoli: NestCore.angoliDa(p.rot || rot, passo) }));
-        const cfg = { L, W, gap, margine: marg, res, strategie: $('i-tentativi').checked ? ['area', 'lunghezza', 'larghezza', 'ingombro'] : ['area'] };
-        const ris = await NestCore.nest(cfg, tipi, (s, ns, i, ni) => {
-          $('stato').textContent = etichSp(sp) + ' · tentativo ' + s + '/' + ns + ' · pezzo ' + i + '/' + ni;
-          barra.style.width = (100 * ((gi + ((s - 1) + i / ni) / ns) / gg.length)).toFixed(1) + '%';
-        });
-        risultati.push({ sp, L, W, gap, marg, res, ris });
+        // dopo il primo «Ferma»: gli spessori che restano si calcolano in modalita' veloce
+        // 1 clic con ottimizzazione = chiudi questo spessore e fai gli altri veloci; altrimenti stop totale
+        if (S.ctrl.stop) { if (S.clic >= 2 || tempo === 0) break; ottimizza = false; S.ctrl = { stop: false }; }
+        const [sp, pp] = gg[gi], defs = defsPer[sp];
+        const maxArea = Math.max(...defs.map(d => d.L * d.W));
+        const res = Math.max(1, Math.ceil(Math.sqrt(maxArea / 6.5e6) * 10) / 10);   // griglia base 1 mm (piu' grossa solo per lastre enormi)
+        const tipi = pp.map(p => ({ id: p.id, nome: p.nome, seg: p.seg, qta: p.qta,
+          orient: NestCore.orientamenti(p.rot || rot, passo, tollOn ? toll : 0, p.spec === 'si' ? true : p.spec === 'no' ? false : spec) }));
+        const nPzG = pp.reduce((a, p) => a + p.qta, 0);
+        const tempoG = ottimizza ? Math.max(3, tempo * nPzG / totPz) : 0;
+        const ris = await NestCore.nest({ gap, margine: marg, res, lastre: defs, tempo: tempoG }, tipi, (info) => {
+          const mig = info.migliore ? ' · migliore finora: ' + info.migliore.lastre.length + (info.migliore.lastre.length === 1 ? ' lastra' : ' lastre') : '';
+          $('stato').textContent = etichSp(sp) + ' · tentativo ' + info.giro + (info.pezzo ? ' (pezzo ' + info.pezzo + '/' + info.di + ')' : '') + mig;
+          barra.style.width = (100 * (gi + Math.min(1, info.frac || 0)) / gg.length).toFixed(1) + '%';
+        }, S.ctrl);
+        if (!ris) break;
+        risultati.push({ sp, gap, marg, res, ris });
       }
     } catch (e) {
       msg('msg-imp', 'errore', 'Errore durante il calcolo: ' + esc(e.message || e));
-      $('b-calcola').disabled = false; return;
+      $('b-calcola').disabled = false; $('b-ferma').hidden = true; return;
     }
     barra.style.width = '100%';
-    $('stato').textContent = 'Fatto in ' + fmt((performance.now() - t0) / 1000, 1) + ' s';
-    $('b-calcola').disabled = false;
+    const fermato = S.ctrl.stop || (tempo > 0 && !ottimizza), mancanti = gg.length - risultati.length;
+    $('stato').textContent = (fermato ? 'Fermato' : 'Fatto') + ' in ' + fmt((performance.now() - t0) / 1000, 1) + ' s' +
+      (mancanti > 0 ? ' · ' + mancanti + (mancanti === 1 ? ' spessore non calcolato' : ' spessori non calcolati') : '');
+    $('b-calcola').disabled = false; $('b-ferma').hidden = true;
     S.ris = risultati;
-    disegnaRisultati();
+    if (risultati.length) disegnaRisultati();
   }
 
   // ---------- risultati ----------
-  // numero e colore stabili per tipo di pezzo (stesso numero in tabella, lastre e legenda)
-  const numero = (id) => S.parti.findIndex(x => x.id === id) + 1;
-  function colore(id) { const n = numero(id); const h = (n * 137.508) % 360; return 'hsl(' + h.toFixed(0) + ' 60% 70%)'; }
+  function pathAnelli(anelli, o, tx, ty, W) {
+    const c = Math.cos(o.a * Math.PI / 180), s = Math.sin(o.a * Math.PI / 180), k = o.m ? -1 : 1;
+    let d = '';
+    for (const an of anelli) {
+      an.forEach((q, i) => {
+        const xm = q[0] * k, x = xm * c - q[1] * s + tx, y = xm * s + q[1] * c + ty;
+        d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + (W - y).toFixed(1);
+      });
+      d += 'Z';
+    }
+    return d;
+  }
 
   function svgLastra(l, gr) {
-    const W = l.W;
-    let corpo = '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#fff" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
-    if (gr.marg > 0) corpo += '<rect x="' + gr.marg + '" y="' + gr.marg + '" width="' + (l.L - 2 * gr.marg) + '" height="' + (W - 2 * gr.marg) + '" fill="none" stroke="#bbb" stroke-dasharray="6 4" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    const W = l.W, o0 = { a: 0, m: false };
+    let corpo = '';
+    if (l.tipo === 'dxf') {
+      corpo += '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#eceae4"/>';
+      corpo += '<path d="' + pathAnelli(NestCore.anelli(l.seg), o0, 0, 0, W) + '" fill="#fff" fill-rule="evenodd" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    } else {
+      corpo += '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#fff" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+      if (gr.marg > 0) corpo += '<rect x="' + gr.marg + '" y="' + gr.marg + '" width="' + (l.L - 2 * gr.marg) + '" height="' + (W - 2 * gr.marg) + '" fill="none" stroke="#bbb" stroke-dasharray="6 4" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    }
     const etichette = [], occupate = [];
     for (const pz of l.pezzi) {
       const p = S.parti.find(x => x.id === pz.id);
       if (!p.anelli) p.anelli = NestCore.anelli(p.seg);
-      const c = Math.cos(pz.ang * Math.PI / 180), s = Math.sin(pz.ang * Math.PI / 180);
-      let d = '';
-      for (const an of p.anelli) {
-        an.forEach((q, i) => {
-          const x = q[0] * c - q[1] * s + pz.tx, y = q[0] * s + q[1] * c + pz.ty;
-          d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + (W - y).toFixed(1);
-        });
-        d += 'Z';
-      }
-      corpo += '<path d="' + d + '" fill="' + colore(p.id) + '" fill-opacity=".55" fill-rule="evenodd" stroke="#222" stroke-width="1" vector-effect="non-scaling-stroke"><title>' + numero(p.id) + ' · ' + esc(p.nome) + '</title></path>';
-      // numero del pezzo solo se c'e' spazio e non copre un'altra scritta
-      const fs = Math.min(Math.min(pz.bw, pz.bh) * 0.6, l.W / 22);
-      if (fs >= l.W / 90) {
-        const cx = pz.bx + pz.bw / 2, cy = W - (pz.by + pz.bh / 2), mz = fs * 0.7;
-        if (!occupate.some(o => Math.abs(o[0] - cx) < (o[2] + mz) && Math.abs(o[1] - cy) < (o[2] + mz) * 0.75)) {
+      corpo += '<path d="' + pathAnelli(p.anelli, { a: pz.a, m: pz.m }, pz.tx, pz.ty, W) + '" fill="' + colore(p.id) + '" fill-opacity=".55" fill-rule="evenodd" stroke="#222" stroke-width="1" vector-effect="non-scaling-stroke"><title>' +
+        numero(p.id) + ' · ' + esc(p.nome) + (pz.m ? ' (specchiato)' : '') + ' · ' + fmt(pz.a, 1) + '°</title></path>';
+      const bw = pz.bb.x1 - pz.bb.x0, bh = pz.bb.y1 - pz.bb.y0;
+      const fs = Math.min(Math.min(bw, bh) * 0.6, W / 22);
+      if (fs >= W / 90) {
+        const cx = (pz.bb.x0 + pz.bb.x1) / 2, cy = W - (pz.bb.y0 + pz.bb.y1) / 2, mz = fs * 0.7;
+        if (!occupate.some(q => Math.abs(q[0] - cx) < (q[2] + mz) && Math.abs(q[1] - cy) < (q[2] + mz) * 0.75)) {
           occupate.push([cx, cy, mz]);
           etichette.push('<text x="' + cx.toFixed(1) + '" y="' + cy.toFixed(1) + '" font-size="' + fs.toFixed(1) + '" text-anchor="middle" dominant-baseline="central" fill="#111" font-weight="700" font-family="Segoe UI,Arial" stroke="#fff" stroke-width="' + (fs * 0.12).toFixed(1) + '" paint-order="stroke">' + numero(p.id) + '</text>');
         }
@@ -935,31 +1281,33 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     }).join(' &nbsp; ');
   }
 
+  const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^0-9a-z]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'lastra';
+  function nomeFile(gr, i, n, l) {
+    const sp = gr.sp ? gr.sp.replace(',', '.').replace(/[^0-9.a-z]/gi, '') + 'mm' : 'sp-ND';
+    return 'nesting_' + sp + '_lastra' + (i + 1) + 'di' + n + '_' + slug(l.nome) + '.dxf';
+  }
+
   function htmlRisultati(perFile) {
     let h = '', totLastre = 0;
     for (const gr of S.ris) {
       const r = gr.ris, n = r.lastre.length; totLastre += n;
-      const utilMedio = n ? r.lastre.reduce((s, l) => s + l.area, 0) / (n * gr.L * gr.W) : 0;
-      h += '<div class="gruppo-tit">Spessore ' + esc(etichSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra ' : ' lastre ') + fmt(gr.L) + ' × ' + fmt(gr.W) + ' mm</div>';
-      h += '<div class="cifre">Utilizzo medio ' + fmt(utilMedio * 100, 1) + '% · distanza tra pezzi ' + fmt(gr.gap, 1) + ' mm · margine ' + fmt(gr.marg, 1) + ' mm · griglia ' + gr.res + ' mm</div>';
+      const areaTot = r.lastre.reduce((s, l) => s + l.areaLastra, 0), areaPz = r.lastre.reduce((s, l) => s + l.area, 0);
+      const perTipo = new Map(); for (const l of r.lastre) perTipo.set(l.nome, (perTipo.get(l.nome) || 0) + 1);
+      h += '<div class="gruppo-tit">Spessore ' + esc(etichSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
+      h += '<div class="cifre">Utilizzo medio ' + fmt(areaTot ? areaPz / areaTot * 100 : 0, 1) + '% · distanza tra pezzi ' + fmt(gr.gap, 1) + ' mm · margine ' + fmt(gr.marg, 1) + ' mm · ' + r.tentativi + (r.tentativi === 1 ? ' tentativo' : ' tentativi') + '</div>';
       if (r.nonPiazzati.length) {
-        const c = new Map(); for (const n2 of r.nonPiazzati) c.set(n2, (c.get(n2) || 0) + 1);
-        h += '<div class="errore"><b>Pezzi che NON entrano nella lastra</b> (più grandi della lastra con queste rotazioni e margini): ' + [...c.entries()].map(([a, b]) => esc(a) + ' ×' + b).join(' · ') + '</div>';
+        const c = new Map(); for (const x of r.nonPiazzati) c.set(x, (c.get(x) || 0) + 1);
+        h += '<div class="errore"><b>Pezzi rimasti fuori</b> (non entrano nelle lastre indicate, o le lastre disponibili sono finite): ' + [...c.entries()].map(([a, b]) => esc(a) + ' ×' + b).join(' · ') + '</div>';
       }
       r.lastre.forEach((l, i) => {
-        const avanzo = gr.L - l.usata - gr.marg;
-        h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
-          (avanzo > 50 ? ' · avanzo libero in fondo ≈ ' + fmt(avanzo) + ' × ' + fmt(gr.W) + ' mm' : '') + '</div>' +
+        const avanzo = l.tipo === 'rett' ? l.L - l.usata - gr.marg : 0;
+        h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
+          (avanzo > 50 ? ' · avanzo libero in fondo ≈ ' + fmt(avanzo) + ' × ' + fmt(l.W) + ' mm' : '') + '</div>' +
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
-          (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n)) + '</b>') + '</div></div>';
+          (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n, l)) + '</b>') + '</div></div>';
       });
     }
     return { html: h, totLastre };
-  }
-
-  function nomeFile(gr, i, n) {
-    const sp = gr.sp ? gr.sp.replace(',', '.').replace(/[^0-9.a-z]/gi, '') + 'mm' : 'sp-ND';
-    return 'nesting_' + sp + '_lastra' + (i + 1) + 'di' + n + '.dxf';
   }
 
   function disegnaRisultati() {
@@ -977,7 +1325,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     const entPerId = {}; for (const p of S.parti) entPerId[p.id] = p.ents;
     const nomi = $('i-nomi').checked;
     const out = [];
-    for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => out.push({ nome: nomeFile(gr, i, arr.length), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) }));
+    for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => out.push({ nome: nomeFile(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) }));
     const rp = htmlRisultati(true);
     const css = document.querySelector('style').textContent;
     out.push({ nome: 'nesting_riepilogo.html', testo: '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Riepilogo nesting</title><style>' + css + '</style></head><body><main><h1 style="font-size:20px">Riepilogo nesting · ' + new Date().toLocaleString('it-IT') + '</h1>' + rp.html + '</main></body></html>' });
@@ -1003,6 +1351,12 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   $('b-apri').addEventListener('click', () => apriCartella(false));
   $('b-aggiungi').addEventListener('click', () => apriCartella(true));
   $('b-calcola').addEventListener('click', calcola);
+  $('b-ferma').addEventListener('click', () => {
+    if (!S.ctrl) return;
+    S.ctrl.stop = true; S.clic++;
+    if (S.clic >= 2 || !S.tempo) { $('b-ferma').disabled = true; return; }
+    $('b-ferma').textContent = '■ Ferma tutto';   // il secondo clic ferma anche gli spessori rimanenti
+  });
   $('b-salva').addEventListener('click', salva);
   $('b-stampa').addEventListener('click', () => window.print());
 })();
