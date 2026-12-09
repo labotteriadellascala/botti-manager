@@ -443,7 +443,7 @@ Write-Host ""
 $numero = Leggi "Numero del nuovo progetto (es. 201)" ""
 if (-not $numero) { Write-Host "Serve un numero progetto."; try { Read-Host } catch {}; exit 1 }
 $cliente = Leggi "Nome cliente (per la cartella)" ""
-$dirClienti = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($pathSorgente))
+$dirClienti = "C:\Users\andre\OneDrive - Steel Head di Andrea Canovi\Produzione NEW\Desktop\FILE CONDIVISI\Disegni SW\clienti"
 $nomeCartella = if ($cliente) { "$numero - $cliente" } else { "$numero" }
 $dirDest = Join-Path $dirClienti $nomeCartella
 Write-Host ("La nuova cartella sara': " + $dirDest)
