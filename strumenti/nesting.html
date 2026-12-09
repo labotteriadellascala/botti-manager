@@ -874,9 +874,101 @@ const NestCore = (function () {
         if (v === 'alto')  { const c = giu(e.y0); if (c > 0)   { rt = { x0: 0, y0: 0, x1: d.L, y1: c };   ln = [0, c, d.L, c]; } }
         if (rt) libero = { w: rt.x1 - rt.x0, h: rt.y1 - rt.y0, lato: V.lato, rett: rt, linea: ln };
       }
-      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi, libero });
+      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi, libero, verso: cfg.verso || 'sx', gap: cfg.gap });
     });
     return r;
+  }
+
+  // ---------------- ritaglio a gradini ----------------
+  // Linea che stacca la parte libera della lastra: corre da un bordo all'altro (nel verso del pannello)
+  // e segue a gradini (solo 0/90 gradi) il profilo dei pezzi, sempre a distanza >= gap dai pezzi.
+  // modo: 'dritto' (una linea sola), 'gradini' (scalini solo se fanno guadagnare >= 2 dm2, larghi >= 50 mm),
+  //       'fini' (>= 0,4 dm2, larghi >= 20 mm).
+  const MODI_RIT = { dritto: { P: Infinity, wmin: 1 }, gradini: { P: 20000, wmin: 50 }, fini: { P: 4000, wmin: 20 } };
+  function ritaglio(l, modo) {
+    if (l.tipo !== 'rett' || !l.pezzi || !l.pezzi.length) return null;
+    const v = l.verso || 'sx', g = (l.gap || 0) + TOL, L = l.L, W = l.W, M = MODI_RIT[modo] || MODI_RIT.gradini;
+    const orizz = v === 'basso' || v === 'alto';
+    const U = orizz ? L : W, V = orizz ? W : L;                    // U = lungo la linea, V = profondita' (dal lato di partenza)
+    const loc = (x, y) => v === 'basso' ? [x, y] : v === 'alto' ? [x, W - y] : v === 'sx' ? [y, x] : [y, L - x];
+    const glob = (u, w) => v === 'basso' ? [u, w] : v === 'alto' ? [u, W - w] : v === 'sx' ? [w, u] : [L - w, u];
+    const c = 1, n = Math.max(1, Math.ceil(U / c - 1e-9));
+    const top = new Float64Array(n).fill(-Infinity);
+    for (const p of l.pezzi) {
+      const P = p.P;
+      for (let i = 0; i < P.length; i += 4) {
+        let [u1, w1] = loc(P[i], P[i + 1]), [u2, w2] = loc(P[i + 2], P[i + 3]);
+        if (u1 > u2) { let t = u1; u1 = u2; u2 = t; t = w1; w1 = w2; w2 = t; }
+        const k0 = Math.max(0, Math.floor(u1 / c)), k1 = Math.min(n - 1, Math.floor(u2 / c));
+        const du = u2 - u1;
+        for (let k = k0; k <= k1; k++) {
+          let m;
+          if (du < 1e-12) m = Math.max(w1, w2);
+          else { const a = Math.max(u1, k * c), b = Math.min(u2, (k + 1) * c); m = Math.max(w1 + (w2 - w1) * (a - u1) / du, w1 + (w2 - w1) * (b - u1) / du); }
+          if (m > top[k]) top[k] = m;
+        }
+      }
+    }
+    // alone di sicurezza: g in profondita' e g di lato (finestra di colonne)
+    const kk = Math.ceil(g / c) + 1, s = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let m = -Infinity;
+      for (let j = Math.max(0, i - kk); j <= Math.min(n - 1, i + kk); j++) if (top[j] > m) m = top[j];
+      s[i] = m === -Infinity ? 0 : Math.min(V, m + g);
+    }
+    // gradini: minimo (spreco + P per gradino), larghezza minima wmin
+    const wmin = Math.min(n, Math.max(1, Math.round(M.wmin / c)));
+    const S = new Float64Array(n + 1); for (let i = 0; i < n; i++) S[i + 1] = S[i] + s[i];
+    const best = new Float64Array(n + 1).fill(Infinity), da = new Int32Array(n + 1).fill(-1);
+    best[0] = 0;
+    for (let j = wmin; j <= n; j++) {
+      let mx = -Infinity;
+      for (let t = j - 1; t > j - wmin; t--) if (s[t] > mx) mx = s[t];
+      for (let i = j - wmin; i >= 0; i--) {
+        if (s[i] > mx) mx = s[i];
+        if (best[i] === Infinity) continue;
+        if (M.P === Infinity && i > 0) continue;                  // dritto: un solo tratto
+        const cost = best[i] + (M.P === Infinity ? 0 : M.P) + (mx * (j - i) - (S[j] - S[i])) * c;
+        if (cost < best[j]) { best[j] = cost; da[j] = i; }
+      }
+    }
+    if (best[n] === Infinity) { best[n] = 0; da[n] = 0; }          // lastra piu' stretta di wmin
+    const tratti = [];
+    for (let j = n; j > 0; j = da[j]) {
+      const i = da[j];
+      let mx = 0; for (let t = i; t < j; t++) if (s[t] > mx) mx = s[t];
+      tratti.unshift({ u0: i * c, u1: Math.min(U, j * c), w: Math.min(V, Math.ceil(mx * 10 - 1e-9) / 10) });
+    }
+    for (let k = tratti.length - 1; k > 0; k--) if (Math.abs(tratti[k].w - tratti[k - 1].w) < 1e-9) { tratti[k - 1].u1 = tratti[k].u1; tratti.splice(k, 1); }
+    // area del ritaglio e profondita' massima
+    let area = 0, maxProf = 0;
+    for (const t of tratti) { area += (V - t.w) * (t.u1 - t.u0); maxProf = Math.max(maxProf, V - t.w); }
+    if (maxProf < 20) return null;
+    // linee di taglio (solo quelle che non stanno sui bordi della lastra)
+    const segs = [], seg = (a, b, cc, d) => { const p = glob(a, b), q = glob(cc, d); segs.push([p[0], p[1], q[0], q[1]]); };
+    tratti.forEach((t, k) => {
+      if (t.w > 1e-9 && t.w < V - 1e-9) seg(t.u0, t.w, t.u1, t.w);
+      const nx = tratti[k + 1];
+      if (nx) { const a = Math.min(t.w, nx.w), b = Math.max(t.w, nx.w); if (b - a > 1e-9 && a < V - 1e-9) seg(t.u1, a, t.u1, Math.min(b, V)); }
+    });
+    // contorno del ritaglio (per il DXF da riusare come avanzo)
+    const poly = [glob(0, V), glob(0, tratti[0].w)];
+    tratti.forEach((t, k) => { poly.push(glob(t.u1, t.w)); if (tratti[k + 1]) poly.push(glob(t.u1, tratti[k + 1].w)); });
+    poly.push(glob(U, V));
+    const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
+    const bb = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+    return { segs, poly, area, bb, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0, gradini: tratti.length, lato: (VERSI[v] || VERSI.sx).lato };
+  }
+
+  // DXF del ritaglio: contorno con l'angolo dell'ingombro in (0,0), da ricaricare come «avanzo da DXF»
+  function dxfRitaglio(rit) {
+    const p = rit.poly, ents = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6) continue;
+      ents.push({ t: 'L', x1: a[0] - rit.bb.x0, y1: a[1] - rit.bb.y0, x2: b[0] - rit.bb.x0, y2: b[1] - rit.bb.y0 });
+    }
+    return scriviDxfLastra({ tipo: 'dxf', ents, L: rit.w, W: rit.h, pezzi: [] }, {}, {});
   }
 
   // ---------------- trasformazioni e scrittura DXF ----------------
@@ -940,7 +1032,7 @@ const NestCore = (function () {
         p(0, 'TEXT'); p(8, 'NOMI'); p(10, N(cx)); p(20, N(cy)); p(40, N(h)); p(1, pz.nome.replace(/[\r\n]/g, ' ')); p(72, 1); p(11, N(cx)); p(21, N(cy)); p(73, 2);
       }
     }
-    if (lastra.separa && lastra.libero) { const q = lastra.libero.linea; lin(q[0], q[1], q[2], q[3], 'TAGLIO'); }   // per ultima: stacca il ritaglio
+    if (lastra.rit) for (const q of lastra.rit.segs) lin(q[0], q[1], q[2], q[3], 'TAGLIO');   // per ultime: staccano il ritaglio
     p(0, 'ENDSEC'); p(0, 'EOF');
     return o.join('\r\n') + '\r\n';
   }
@@ -985,7 +1077,7 @@ const NestCore = (function () {
   }
 
   return { TOL, parseDxf, segmenta, ingombro, orienta, orientamenti, rasterizza, dilata, celleDistanza, nest,
-           scriviDxfLastra, trasformaSeg, trasformaEnt, preparaAvanzo, anelli };
+           scriviDxfLastra, trasformaSeg, trasformaEnt, preparaAvanzo, anelli, ritaglio, dxfRitaglio };
 })();
 if (typeof module !== 'undefined') module.exports = NestCore;
 </script>
@@ -1327,10 +1419,9 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       corpo += '<rect x="0" y="0" width="' + l.L + '" height="' + W + '" fill="#fff" stroke="#888" stroke-width="1" vector-effect="non-scaling-stroke"/>';
       if (gr.marg > 0) corpo += '<rect x="' + gr.marg + '" y="' + gr.marg + '" width="' + (l.L - 2 * gr.marg) + '" height="' + (W - 2 * gr.marg) + '" fill="none" stroke="#bbb" stroke-dasharray="6 4" stroke-width="1" vector-effect="non-scaling-stroke"/>';
     }
-    if (l.separa && l.libero) {
-      const r = l.libero.rett, q = l.libero.linea;
-      corpo += '<rect x="' + r.x0 + '" y="' + (W - r.y1) + '" width="' + (r.x1 - r.x0) + '" height="' + (r.y1 - r.y0) + '" fill="#fde9d9"/>';
-      corpo += '<line x1="' + q[0] + '" y1="' + (W - q[1]) + '" x2="' + q[2] + '" y2="' + (W - q[3]) + '" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" vector-effect="non-scaling-stroke"/>';
+    if (l.rit) {
+      corpo += '<path d="' + l.rit.poly.map((q, k) => (k ? 'L' : 'M') + q[0].toFixed(1) + ' ' + (W - q[1]).toFixed(1)).join('') + 'Z" fill="#fde9d9"/>';
+      for (const q of l.rit.segs) corpo += '<line x1="' + q[0] + '" y1="' + (W - q[1]) + '" x2="' + q[2] + '" y2="' + (W - q[3]) + '" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" vector-effect="non-scaling-stroke"/>';
     }
     const etichette = [], occupate = [];
     for (const pz of l.pezzi) {
@@ -1368,7 +1459,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
 
   function nomeRitaglio(gr, i, n, l) {
     const sp = gr.sp ? gr.sp.replace(',', '.').replace(/[^0-9.a-z]/gi, '') + 'mm' : 'sp-ND';
-    return 'ritaglio_' + sp + '_' + fmt(l.libero.w, 1).replace(',', '.') + 'x' + fmt(l.libero.h, 1).replace(',', '.') + '_da-lastra' + (i + 1) + 'di' + n + '.dxf';
+    return 'ritaglio_' + sp + '_' + fmt(l.rit.w, 1).replace(',', '.') + 'x' + fmt(l.rit.h, 1).replace(',', '.') + '_da-lastra' + (i + 1) + 'di' + n + '.dxf';
   }
 
   function htmlRisultati(perFile) {
@@ -1385,9 +1476,14 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       }
       r.lastre.forEach((l, i) => {
         const lib = l.libero, avanzo = lib ? Math.min(lib.w, lib.h) : 0;
+        const ri = l.rit, dati = ri ? ' — ' + fmt(ri.area / 1e6, 2) + ' m², ingombro ' + fmt(ri.w, 1) + ' × ' + fmt(ri.h, 1) + ' mm' + (ri.gradini > 1 ? ', ' + ri.gradini + ' gradini' : ', linea dritta') : '';
+        const gi_ = S.ris.indexOf(gr), modo = l.modoRit || 'gradini';
         const spunta = avanzo > 50 ? (perFile
-          ? (l.separa ? '<div class="piccolo" style="color:#c0392b">✂ Ritaglio separato: ' + fmt(lib.w, 1) + ' × ' + fmt(lib.h, 1) + ' mm (file ' + esc(nomeRitaglio(gr, i, n, l)) + ')</div>' : '')
-          : '<label class="piccolo" style="display:block;margin:4px 0;color:#c0392b"><input type="checkbox" class="rit" data-g="' + S.ris.indexOf(gr) + '" data-i="' + i + '"' + (l.separa ? ' checked' : '') + '> ✂ Separa il ritaglio ' + lib.lato + ' (' + fmt(lib.w, 1) + ' × ' + fmt(lib.h, 1) + ' mm): aggiunge la linea di taglio e salva il DXF del ritaglio da riusare come avanzo</label>') : '';
+          ? (ri ? '<div class="piccolo" style="color:#c0392b">✂ Ritaglio separato ' + ri.lato + dati + ' (file ' + esc(nomeRitaglio(gr, i, n, l)) + ')</div>' : '')
+          : '<div class="piccolo" style="margin:4px 0;color:#c0392b"><label><input type="checkbox" class="rit" data-g="' + gi_ + '" data-i="' + i + '"' + (l.separa ? ' checked' : '') + '> ✂ Separa il ritaglio ' + lib.lato + '</label> ' +
+            '<select class="rit-modo" data-g="' + gi_ + '" data-i="' + i + '" style="font-size:12px;padding:1px 4px">' +
+            [['gradini', 'a gradini (segue i pezzi)'], ['fini', 'a gradini fini'], ['dritto', 'linea dritta']].map(([k, t]) => '<option value="' + k + '"' + (k === modo ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+            (ri ? dati : ' — aggiunge nel DXF della lastra solo la linea che lo stacca e salva il DXF del ritaglio da riusare come avanzo') + '</div>') : '';
         h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
           (avanzo > 50 ? ' · ritaglio libero ' + lib.lato + ' ≈ ' + fmt(lib.w) + ' × ' + fmt(lib.h) + ' mm' : '') + '</div>' + spunta +
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
@@ -1407,9 +1503,17 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   }
 
   $('risultati').addEventListener('change', (ev) => {
+    const sm = ev.target.closest('select.rit-modo');
+    if (sm) {
+      const l = S.ris[+sm.dataset.g].ris.lastre[+sm.dataset.i];
+      l.modoRit = sm.value;
+      if (l.separa) l.rit = NestCore.ritaglio(l, l.modoRit);
+      disegnaRisultati(true); return;
+    }
     const c = ev.target.closest('input.rit'); if (!c) return;
     const l = S.ris[+c.dataset.g].ris.lastre[+c.dataset.i];
     l.separa = c.checked;
+    l.rit = l.separa ? NestCore.ritaglio(l, l.modoRit || 'gradini') : null;
     disegnaRisultati(true);
   });
 
@@ -1422,7 +1526,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     for (const gr of S.ris) gr.ris.lastre.forEach((l, i, arr) => {
       out.push({ nome: nomeFile(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra(l, entPerId, { nomi }) });
       // ritaglio come avanzo riutilizzabile: rettangolo con l'angolo in (0,0)
-      if (l.separa && l.libero) out.push({ nome: nomeRitaglio(gr, i, arr.length, l), testo: NestCore.scriviDxfLastra({ tipo: 'rett', L: l.libero.w, W: l.libero.h, pezzi: [] }, {}, {}) });
+      if (l.rit) out.push({ nome: nomeRitaglio(gr, i, arr.length, l), testo: NestCore.dxfRitaglio(l.rit) });
     });
     const nRit = out.filter(f => f.nome.startsWith('ritaglio_')).length;
     const rp = htmlRisultati(true);
