@@ -63,8 +63,9 @@
   <h2>1 · Pezzi da tagliare</h2>
   <div class="riga">
     <button class="btn primario" id="b-apri">📂 Apri la cartella DXF del progetto</button>
+    <button class="btn" id="b-file">📄 Scegli singoli disegni</button>
     <button class="btn" id="b-aggiungi" disabled>➕ Aggiungi un'altra cartella</button>
-    <span class="nota">È la cartella <b>DXF</b> creata dal pulsante «DXF SolidWorks» (dentro c'è anche la distinta con quantità e spessori).</span>
+    <span class="nota">Cartella = tutti i DXF creati dal pulsante «DXF SolidWorks» (con la distinta di quantità e spessori). Singoli disegni = scegli solo i DXF che ti servono (Ctrl+clic per più file; aggiungi anche <b>distinta-nesting.csv</b> per avere quantità e spessori automatici). I disegni scelti si aggiungono a quelli già caricati: per ricominciare premi F5.</span>
   </div>
   <input type="file" id="file-fallback" multiple accept=".dxf,.csv" hidden>
   <div id="msg-apri"></div>
@@ -973,7 +974,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       else if (low.endsWith('.csv')) csv = await f.text();
     }
     if (!ev.target.dataset.aggiungi) { S.cartelle = []; S.parti = []; }
-    S.cartelle.push({ nome: 'file scelti', handle: null });
+    if (!S.cartelle.length) S.cartelle.push({ nome: 'file scelti', handle: null });
     ev.target.value = '';
     caricaParti(files, csv, 'file scelti');
   });
@@ -1004,8 +1005,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       aggiunti++;
     }
     const conDistinta = !!csv;
-    let testo = '<b>' + aggiunti + ' pezzi</b> letti dalla cartella «' + esc(cartella) + '».';
-    if (!conDistinta) testo += ' <br>Non ho trovato <b>distinta-nesting.csv</b>: quantità messe a 1 e spessori da indicare a mano (rigenerando i DXF col pulsante «DXF SolidWorks» li avrai automatici).';
+    const singoli = cartella === 'file scelti';
+    let testo = '<b>' + aggiunti + (aggiunti === 1 ? ' pezzo</b> ' : ' pezzi</b> ') + (singoli ? (aggiunti === 1 ? 'aggiunto' : 'aggiunti') + ' dai disegni scelti' : 'letti dalla cartella «' + esc(cartella) + '»') + ' (in tutto ' + S.parti.length + ').';
+    if (!conDistinta) testo += singoli
+      ? ' <br>Senza <b>distinta-nesting.csv</b> le quantità sono messe a 1 e gli spessori vanno indicati a mano: puoi correggerli in tabella, oppure riscegliere i disegni selezionando anche la distinta.'
+      : ' <br>Non ho trovato <b>distinta-nesting.csv</b>: quantità messe a 1 e spessori da indicare a mano (rigenerando i DXF col pulsante «DXF SolidWorks» li avrai automatici).';
     msg('msg-apri', conDistinta ? 'ok' : 'avviso', testo + (avvisi.length ? '<br>' + avvisi.join('<br>') : ''));
     $('b-aggiungi').disabled = false;
     S.ris = null; $('s-ris').hidden = true;
@@ -1065,7 +1069,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     }
     return [...g.entries()].sort((a, b) => (parseFloat(b[0].replace(',', '.')) || 0) - (parseFloat(a[0].replace(',', '.')) || 0));
   }
-  const etichSp = (sp) => sp ? sp + ' mm' : 'spessore non indicato';
+  const etichSp = (sp) => sp ? sp + ' mm' : 'non indicato';
 
   function lastreDi(sp) {
     if (!S.lastre[sp]) {
@@ -1087,7 +1091,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     let h = '';
     for (const [sp, pp] of gg) {
       const nPz = pp.reduce((s, p) => s + p.qta, 0);
-      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>Spessore ' + esc(etichSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + ' tipi)</div>' +
+      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>Spessore ' + esc(etichSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')</div>' +
         '<table><thead><tr><th>Nome lastra</th><th>Misure (mm)</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
       lastreDi(sp).forEach((l, i) => {
         h += '<tr data-uid="' + l.uid + '"><td><input type="text" data-k="nome" value="' + esc(l.nome) + '" placeholder="' + (l.tipo === 'dxf' ? 'avanzo' : 'es. multistrato') + '" style="width:160px"></td>';
@@ -1350,6 +1354,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
 
   $('b-apri').addEventListener('click', () => apriCartella(false));
   $('b-aggiungi').addEventListener('click', () => apriCartella(true));
+  $('b-file').addEventListener('click', () => { $('file-fallback').dataset.aggiungi = '1'; $('file-fallback').click(); });
   $('b-calcola').addEventListener('click', calcola);
   $('b-ferma').addEventListener('click', () => {
     if (!S.ctrl) return;
