@@ -136,13 +136,20 @@ public static class DxfDump {
                       .Append("\n40\n").Append(N(r)).Append("\n");
                     continue;
                 }
-                // arco: angoli di inizio/fine + verso dal punto medio del bordo
-                double[] a = Proietta((double[])v0.GetPoint(), o, ax, ay);
-                double[] b = Proietta((double[])v1.GetPoint(), o, ax, ay);
-                CurveParamData cpd = e.GetCurveParams3() as CurveParamData;
-                double um = (cpd.UMinValue + cpd.UMaxValue) / 2.0;
-                double[] rm = (double[])c.Evaluate2(um, 0);
-                double[] m = Proietta(new double[]{rm[0],rm[1],rm[2]}, o, ax, ay);
+                // arco: angoli di inizio/fine + verso dal punto medio REALE del bordo.
+                // NB: Evaluate2 sui parametri della curva usa un riferimento diverso dal
+                // modello (verificato: punti fuori scala) — il punto medio affidabile
+                // viene da GetTessPts ancorato ai vertici.
+                double[] p0g = (double[])v0.GetPoint();
+                double[] p1g = (double[])v1.GetPoint();
+                double[] a = Proietta(p0g, o, ax, ay);
+                double[] b = Proietta(p1g, o, ax, ay);
+                double[] m;
+                try {
+                    double[] tess = (double[])c.GetTessPts(0.00001, 0.000001, p0g, p1g);
+                    int nt = tess.Length / 3; int im = nt / 2;
+                    m = Proietta(new double[]{ tess[im*3], tess[im*3+1], tess[im*3+2] }, o, ax, ay);
+                } catch { Linea(sb, a, b); continue; }   // estremo fallback: corda
                 double a0 = Math.Atan2(a[1]-cc[1], a[0]-cc[0]);
                 double a1 = Math.Atan2(b[1]-cc[1], b[0]-cc[0]);
                 double am = Math.Atan2(m[1]-cc[1], m[0]-cc[0]);
@@ -156,19 +163,18 @@ public static class DxfDump {
                   .Append("\n51\n").Append(N(g1*180.0/Math.PI)).Append("\n");
                 continue;
             }
-            // curva generica (spline, ellisse...): spezzata fitta di segmenti
+            // curva generica (spline, ellisse...): spezzata fitta via GetTessPts
+            // ancorato ai vertici (corda max 0,01 mm) — stessi motivi di cui sopra.
             {
-                CurveParamData cpd = e.GetCurveParams3() as CurveParamData;
-                if (cpd == null) continue;
-                double u0 = cpd.UMinValue, u1 = cpd.UMaxValue;
-                double lenMm = 0;
-                try { lenMm = c.GetLength3(u0, u1) * 1000.0; } catch {}
-                int nSeg = (int)Math.Max(24, Math.Min(600, lenMm));
+                if (v0 == null || v1 == null) continue;   // curva chiusa non circolare: caso non gestito
+                double[] p0g = (double[])v0.GetPoint();
+                double[] p1g = (double[])v1.GetPoint();
+                double[] tess = null;
+                try { tess = (double[])c.GetTessPts(0.00001, 0.000001, p0g, p1g); } catch {}
+                if (tess == null || tess.Length < 6) { Linea(sb, Proietta(p0g,o,ax,ay), Proietta(p1g,o,ax,ay)); continue; }
                 double[] prec = null;
-                for (int i = 0; i <= nSeg; i++) {
-                    double u = u0 + (u1-u0)*i/nSeg;
-                    double[] rp = (double[])c.Evaluate2(u, 0);
-                    double[] q = Proietta(new double[]{rp[0],rp[1],rp[2]}, o, ax, ay);
+                for (int i = 0; i < tess.Length/3; i++) {
+                    double[] q = Proietta(new double[]{ tess[i*3], tess[i*3+1], tess[i*3+2] }, o, ax, ay);
                     if (prec != null) Linea(sb, prec, q);
                     prec = q;
                 }
