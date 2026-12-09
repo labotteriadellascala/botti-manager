@@ -100,6 +100,15 @@
       <label style="color:#222"><input type="checkbox" id="i-spec"> consenti di ribaltare i pezzi (specchio)</label>
     </div>
     <div>
+      <label for="i-verso">Verso di riempimento (dove resta il ritaglio)</label>
+      <select id="i-verso">
+        <option value="sx">Da sinistra → ritaglio a destra</option>
+        <option value="basso">Dal basso → ritaglio in alto</option>
+        <option value="dx">Da destra → ritaglio a sinistra</option>
+        <option value="alto">Dall'alto → ritaglio in basso</option>
+      </select>
+    </div>
+    <div>
       <label for="i-tempo">Tempo di ottimizzazione</label>
       <select id="i-tempo">
         <option value="0">Veloce (pochi secondi)</option>
@@ -653,7 +662,7 @@ const NestCore = (function () {
 
   // cfg:  {gap, margine, res, tempo (s), lastre: [{uid, nome, tipo, L, W, area, qta, seg?, ents?}]}  (lastre in ordine di priorita')
   // tipi: [{id, nome, seg, qta, orient: [{a, m}]}]
-  async function nest(cfg, tipi, onProg, ctrl) {
+  async function nestBase(cfg, tipi, onProg, ctrl) {
     const rObs = cfg.gap + 2 * TOL, maxArea = Math.max(...cfg.lastre.map(d => d.L * d.W));
     let res = cfg.res, dGap = celleDistanza(rObs, res);      // cambiano a ogni tentativo
     const forme = new Map(), modelli = new Map(), bbT = new Map();
@@ -809,6 +818,54 @@ const NestCore = (function () {
     if (Math.abs(a.costo - b.costo) > 1) return a.costo < b.costo;
     const ua = a.lastre.length ? a.lastre[a.lastre.length - 1].usata : 0, ub = b.lastre.length ? b.lastre[b.lastre.length - 1].usata : 0;
     return ua < ub - 1e-6;
+  }
+
+  // ---------------- verso di riempimento ----------------
+  // Il motore riempie sempre verso x = 0 (e poi verso y = 0). Per gli altri versi si calcola in un
+  // riferimento «girato» (rotazione phi + eventuale specchio s) e si riportano i pezzi sulla lastra vera:
+  //   vero = A(motore) + t,  A = Rot(phi) * Specchio^s   (stessa convenzione di orienta)
+  const VERSI = {
+    sx:    { phi: 0,   s: 0, gira: false, t: (L, W) => [0, 0], lato: 'a destra' },    // parte in basso a sinistra
+    basso: { phi: 270, s: 1, gira: true,  t: (L, W) => [0, 0], lato: 'in alto' },     // parte in basso a sinistra
+    dx:    { phi: 0,   s: 1, gira: false, t: (L, W) => [L, 0], lato: 'a sinistra' },  // parte in basso a destra
+    alto:  { phi: 270, s: 0, gira: true,  t: (L, W) => [0, W], lato: 'in basso' }     // parte in alto a sinistra
+  };
+
+  async function nest(cfg, tipi, onProg, ctrl) {
+    const V = VERSI[cfg.verso] || VERSI.sx, sg = V.s ? -1 : 1;
+    const c = Math.round(Math.cos(V.phi * D2R)), sn = Math.round(Math.sin(V.phi * D2R)), k = sg;
+    const a11 = k * c, a12 = -sn, a21 = k * sn, a22 = c;                    // matrice A (ortogonale: inversa = trasposta)
+    const defMot = new Map();
+    const lastre = cfg.lastre.map(d => {
+      const Le = V.gira ? d.W : d.L, We = V.gira ? d.L : d.W, [t0, t1] = V.t(d.L, d.W);
+      let seg;
+      if (d.seg) {
+        seg = new Float64Array(d.seg.length);
+        for (let i = 0; i < seg.length; i += 2) { const x = d.seg[i] - t0, y = d.seg[i + 1] - t1; seg[i] = a11 * x + a21 * y; seg[i + 1] = a12 * x + a22 * y; }
+      }
+      const m = Object.assign({}, d, { L: Le, W: We, seg, ents: undefined });
+      defMot.set(d.uid, d);
+      return m;
+    });
+    const tipiMot = tipi.map(t => Object.assign({}, t, { orient: t.orient.map(o => ({ a: Math.round(norm360(sg * (o.a - V.phi)) * 1000) / 1000, m: !!o.m !== !!V.s })) }));
+    const r = await nestBase(Object.assign({}, cfg, { lastre }), tipiMot, onProg, ctrl);
+    if (!r) return r;
+    r.verso = cfg.verso || 'sx';
+    r.lastre = r.lastre.map(l => {
+      const d = defMot.get(l.uid), [t0, t1] = V.t(d.L, d.W);
+      const vero = (x, y) => [a11 * x + a12 * y + t0, a21 * x + a22 * y + t1];
+      const pezzi = l.pezzi.map(p => {
+        const P = new Float64Array(p.P.length);
+        for (let i = 0; i < P.length; i += 2) { const q = vero(p.P[i], p.P[i + 1]); P[i] = q[0]; P[i + 1] = q[1]; }
+        const tt = vero(p.tx, p.ty);
+        return { id: p.id, nome: p.nome, a: Math.round(norm360(V.phi + sg * p.a) * 1000) / 1000, m: !!p.m !== !!V.s, tx: tt[0], ty: tt[1], bb: ingombro(P), P };
+      });
+      // striscia libera rimasta dal lato opposto all'inizio
+      const libero = d.tipo === 'rett' ? Math.max(0, l.L - l.usata - cfg.margine) : 0;
+      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi,
+        libero: libero > 0 ? { w: V.gira ? d.L : libero, h: V.gira ? libero : d.W, lato: V.lato } : null });
+    });
+    return r;
   }
 
   // ---------------- trasformazioni e scrittura DXF ----------------
@@ -1154,6 +1211,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     if ($('i-toll').value === '') { $('i-toll').value = pr.toll != null ? pr.toll : 3; $('i-toll-on').checked = pr.tollOn != null ? pr.tollOn : true; }
     if (pr.spec != null && !caricaPreferenze.fatto) $('i-spec').checked = pr.spec;
     if (pr.tempo != null && !caricaPreferenze.fatto) $('i-tempo').value = String(pr.tempo);
+    if (pr.verso && !caricaPreferenze.fatto) $('i-verso').value = pr.verso;
     caricaPreferenze.fatto = true;
     $('w-passo').hidden = $('i-rot').value !== 'libera';
   }
@@ -1165,7 +1223,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     const gap = parseFloat($('i-gap').value), marg = parseFloat($('i-marg').value);
     const rot = $('i-rot').value, passo = parseInt($('i-passo').value, 10);
     const tollOn = $('i-toll-on').checked, toll = parseFloat($('i-toll').value), spec = $('i-spec').checked;
-    const tempo = parseInt($('i-tempo').value, 10) || 0;
+    const tempo = parseInt($('i-tempo').value, 10) || 0, verso = $('i-verso').value || 'sx';
     if (!(gap >= 0)) errori.push('indica la <b>distanza minima tra i pezzi</b>');
     if (!(marg >= 0)) errori.push('indica il <b>margine dal bordo</b>');
     if (!rot) errori.push('scegli la <b>rotazione dei pezzi</b>');
@@ -1190,7 +1248,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     }
     if (errori.length) { msg('msg-imp', 'errore', 'Prima di calcolare: ' + [...new Set(errori)].join(' · ')); return; }
     msg('msg-imp', '', '');
-    LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo });
+    LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo, verso });
 
     $('b-calcola').disabled = true; $('b-ferma').hidden = false; $('b-ferma').disabled = false; $('barra').hidden = false;
     $('b-ferma').textContent = tempo > 0 ? '■ Ferma e tieni il migliore' : '■ Ferma';
@@ -1212,7 +1270,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
           orient: NestCore.orientamenti(p.rot || rot, passo, tollOn ? toll : 0, p.spec === 'si' ? true : p.spec === 'no' ? false : spec) }));
         const nPzG = pp.reduce((a, p) => a + p.qta, 0);
         const tempoG = ottimizza ? Math.max(3, tempo * nPzG / totPz) : 0;
-        const ris = await NestCore.nest({ gap, margine: marg, res, lastre: defs, tempo: tempoG }, tipi, (info) => {
+        const ris = await NestCore.nest({ gap, margine: marg, res, lastre: defs, tempo: tempoG, verso }, tipi, (info) => {
           const mig = info.migliore ? ' · migliore finora: ' + info.migliore.lastre.length + (info.migliore.lastre.length === 1 ? ' lastra' : ' lastre') : '';
           $('stato').textContent = etichSp(sp) + ' · tentativo ' + info.giro + (info.pezzo ? ' (pezzo ' + info.pezzo + '/' + info.di + ')' : '') + mig;
           barra.style.width = (100 * (gi + Math.min(1, info.frac || 0)) / gg.length).toFixed(1) + '%';
@@ -1304,9 +1362,9 @@ if (typeof module !== 'undefined') module.exports = NestCore;
         h += '<div class="errore"><b>Pezzi rimasti fuori</b> (non entrano nelle lastre indicate, o le lastre disponibili sono finite): ' + [...c.entries()].map(([a, b]) => esc(a) + ' ×' + b).join(' · ') + '</div>';
       }
       r.lastre.forEach((l, i) => {
-        const avanzo = l.tipo === 'rett' ? l.L - l.usata - gr.marg : 0;
+        const lib = l.libero, avanzo = lib ? Math.min(lib.w, lib.h) : 0;
         h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
-          (avanzo > 50 ? ' · avanzo libero in fondo ≈ ' + fmt(avanzo) + ' × ' + fmt(l.W) + ' mm' : '') + '</div>' +
+          (avanzo > 50 ? ' · ritaglio libero ' + lib.lato + ' ≈ ' + fmt(lib.w) + ' × ' + fmt(lib.h) + ' mm' : '') + '</div>' +
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
           (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n, l)) + '</b>') + '</div></div>';
       });
