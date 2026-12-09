@@ -91,10 +91,12 @@ public static class BotteCore {
     pg.IncludeSuppressed = true;   // i sospesi vengono copiati (ma non riscalati)
     // NB: SetDocumentSaveToNames e' INAFFIDABILE (coi componenti scaricati viene ignorato in blocco):
     // copiamo coi nomi originali, poi rinominiamo noi i file e riscriviamo i riferimenti.
+    object nomiObj; pg.GetDocumentNames(out nomiObj);   // obbligatorio prima del salvataggio
     pg.SetSaveToName(true, dirOut);
-    int[] stati = (int[])srcAsm.Extension.SavePackAndGo(pg);
-    int statiKo = 0; foreach (int s in stati) if (s != 0) statiKo++;
+    int[] stati = srcAsm.Extension.SavePackAndGo(pg) as int[];
+    int statiKo = 0; if (stati != null) foreach (int s in stati) if (s != 0) statiKo++;
     o.AppendLine("COPIA|stati KO: " + statiKo);
+    if (System.IO.Directory.GetFiles(dirOut, "*.SLDASM").Length == 0) return "ERR|il PackAndGo non ha scritto nulla in " + dirOut;
     // 1) rinomina i file su disco e costruisci la mappa nomevecchio -> nomenuovo
     Dictionary<string, string> mappa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     foreach (string f in System.IO.Directory.GetFiles(dirOut)) {
@@ -307,7 +309,30 @@ $Regole = @(
     "cassetto base;D3@Schizzo2;sD",
     "cassetto base;D1@Schizzo4;sD",
     "cassetto lato;D1@Schizzo1;sD",
-    "cassetto posteriore;D1@Schizzo1;sD"
+    "cassetto posteriore;D1@Schizzo1;sD",
+    # --- lignaggio modelli libreria MEZZA (tarato con la sonda su MEDIA - MEZZA, 09/12/2026) ---
+    "media - costola;D2@Sketch1;sH",
+    "media - costola;D1@Sketch1;sD",
+    "media - costola;D3@Sketch1;sD",
+    "media - costola;D4@Sketch1;sD",
+    "media - costola;D[345]@Sketch3;sD",
+    "media - costola;D[678]@Sketch3;sD",
+    "media - costola;D9@Sketch3;sH",
+    "media - costola;D11@Sketch3;sH",
+    "piano;D1@Schizzo1;sD",
+    "piano;D2@Schizzo1;sD",
+    "frontalino;D1@Schizzo1;sD",
+    "frontalino;D2@Schizzo1;sD",
+    "frontalino;D2@Schizzo3;sD",
+    "lato posteriore;D1@Schizzo1;sD",
+    "lato;D1@Schizzo1;sD",
+    "base sagomata;D1@Schizzo1;sD",
+    "base sagomata;D2@Schizzo1;sD",
+    "base sagomata;D1@Schizzo3;sD",
+    "base sagomata;D2@Schizzo3;sD",
+    "guida;D2@Schizzo1;sD",
+    "rastrello;D2@Sketch1;sD",
+    "lato 2 piani;D1@Sketch1;sD"
 )
 
 function Leggi([string]$domanda, [string]$default) {
