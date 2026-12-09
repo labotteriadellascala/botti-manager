@@ -30,6 +30,9 @@ public static class BotteCore {
   }
 
   static ModelDoc2 AssiemePrincipale(SldWorks sw) {
+    // prima scelta: il documento ATTIVO, se e' un assieme
+    try { ModelDoc2 att = sw.ActiveDoc as ModelDoc2; if (att != null && att.GetType() == 2) return att; } catch {}
+    // altrimenti: l assieme aperto con piu componenti
     ModelDoc2 best = null; int maxComp = -1;
     ModelDoc2 d = sw.GetFirstDocument() as ModelDoc2;
     while (d != null) {
@@ -46,7 +49,8 @@ public static class BotteCore {
     double[] u = null;
     foreach (object oc in (object[])asm.GetComponents(true)) {
       Component2 c = oc as Component2; if (c == null || c.IsSuppressed()) continue;
-      double[] b = (double[])c.GetBox(false, false); if (b == null) continue;
+      object bo = null; try { bo = c.GetBox(false, false); } catch {}
+      double[] b = bo as double[]; if (b == null || b.Length < 6) continue;
       if (u == null) u = (double[])b.Clone();
       else { for (int i=0;i<3;i++) if (b[i]<u[i]) u[i]=b[i]; for (int i=3;i<6;i++) if (b[i]>u[i]) u[i]=b[i]; }
     }
@@ -66,6 +70,14 @@ public static class BotteCore {
     return "OK|" + m.GetPathName() + "|" + comp.Length + "|" + lati[2].ToString("0.#") + "|" + lati[1].ToString("0.#");
   }
 
+  // nome file sicuro anche per componenti virtuali/scaricati con caratteri strani
+  static string NomeFileSicuro(string p) {
+    int i = p.LastIndexOfAny(new char[]{'\\','/'});
+    string fn = (i >= 0) ? p.Substring(i + 1) : p;
+    foreach (char c in System.IO.Path.GetInvalidFileNameChars()) fn = fn.Replace(c, '_');
+    return fn;
+  }
+
   // copia il progetto: PackAndGo + riscrittura riferimenti + verifica
   public static string Copia(string pathAsmSorgente, string dirOut, string vecchioPrefisso, string nuovoPrefisso) {
     SldWorks sw = Sw();
@@ -76,21 +88,27 @@ public static class BotteCore {
     if (srcAsm == null) return "ERR|assieme sorgente non piu aperto";
     PackAndGo pg = srcAsm.Extension.GetPackAndGo();
     pg.IncludeDrawings = false; pg.IncludeSimulationResults = false; pg.FlattenToSingleFolder = true;
-    object nomiObj; pg.GetDocumentNames(out nomiObj);
-    string[] nomi = (string[])nomiObj;
+    pg.IncludeSuppressed = true;   // i sospesi vengono copiati (ma non riscalati)
+    // NB: SetDocumentSaveToNames e' INAFFIDABILE (coi componenti scaricati viene ignorato in blocco):
+    // copiamo coi nomi originali, poi rinominiamo noi i file e riscriviamo i riferimenti.
     pg.SetSaveToName(true, dirOut);
-    string[] nuovi = new string[nomi.Length];
-    for (int i = 0; i < nomi.Length; i++) {
-      string fn = System.IO.Path.GetFileName(nomi[i]);
-      if (fn.StartsWith(vecchioPrefisso, StringComparison.OrdinalIgnoreCase)) fn = nuovoPrefisso + fn.Substring(vecchioPrefisso.Length);
-      else fn = nuovoPrefisso + "-" + fn;
-      nuovi[i] = System.IO.Path.Combine(dirOut, fn);
-    }
-    pg.SetDocumentSaveToNames(nuovi);
     int[] stati = (int[])srcAsm.Extension.SavePackAndGo(pg);
     int statiKo = 0; foreach (int s in stati) if (s != 0) statiKo++;
-    o.AppendLine("COPIA|" + nomi.Length + " documenti, stati KO: " + statiKo);
-    // il PackAndGo di questa installazione NON riscrive i riferimenti: li sistemiamo noi
+    o.AppendLine("COPIA|stati KO: " + statiKo);
+    // 1) rinomina i file su disco e costruisci la mappa nomevecchio -> nomenuovo
+    Dictionary<string, string> mappa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    foreach (string f in System.IO.Directory.GetFiles(dirOut)) {
+      string fn = System.IO.Path.GetFileName(f);
+      string ext = System.IO.Path.GetExtension(fn).ToLower();
+      if (ext != ".sldprt" && ext != ".sldasm") continue;
+      string nuovoFn;
+      if (fn.StartsWith(vecchioPrefisso, StringComparison.OrdinalIgnoreCase)) nuovoFn = nuovoPrefisso + fn.Substring(vecchioPrefisso.Length);
+      else nuovoFn = nuovoPrefisso + fn;   // il prefisso nuovo contiene gia il trattino
+      mappa[fn] = nuovoFn;
+      System.IO.File.Move(f, System.IO.Path.Combine(dirOut, nuovoFn));
+    }
+    o.AppendLine("RINOMINA|" + mappa.Count + " file");
+    // 2) riscrivi i riferimenti di ogni assieme copiato
     foreach (string asmF in System.IO.Directory.GetFiles(dirOut, "*.SLDASM")) {
       object depsObj = sw.GetDocumentDependencies2(asmF, false, true, false);
       if (depsObj == null) continue;
@@ -98,29 +116,48 @@ public static class BotteCore {
       for (int i = 0; i + 1 < deps.Length; i += 2) {
         string vecchio = deps[i+1];
         if (vecchio.StartsWith(dirOut, StringComparison.OrdinalIgnoreCase)) continue;
-        string fn = System.IO.Path.GetFileName(vecchio);
-        if (fn.StartsWith(vecchioPrefisso, StringComparison.OrdinalIgnoreCase)) fn = nuovoPrefisso + fn.Substring(vecchioPrefisso.Length);
-        else fn = nuovoPrefisso + "-" + fn;
-        string nuovo = System.IO.Path.Combine(dirOut, fn);
+        string fn = NomeFileSicuro(vecchio);
+        if (!mappa.ContainsKey(fn)) { o.AppendLine("AVVISO|riferimento esterno lasciato: " + fn); continue; }   // es. viteria Toolbox
+        string nuovo = System.IO.Path.Combine(dirOut, mappa[fn]);
         bool ok = sw.ReplaceReferencedDocument(asmF, vecchio, nuovo);
-        if (!ok) o.AppendLine("RIF-KO|" + System.IO.Path.GetFileName(asmF) + "|" + fn);
+        if (!ok) o.AppendLine("RIF-KO|" + NomeFileSicuro(asmF) + "|" + mappa[fn]);
       }
     }
     // verifica finale ricorsiva
-    string nomeAsm = System.IO.Path.GetFileName(pathAsmSorgente);
-    if (nomeAsm.StartsWith(vecchioPrefisso, StringComparison.OrdinalIgnoreCase)) nomeAsm = nuovoPrefisso + nomeAsm.Substring(vecchioPrefisso.Length);
-    else nomeAsm = nuovoPrefisso + "-" + nomeAsm;
+    string nomeAsmV = NomeFileSicuro(pathAsmSorgente);
+    string nomeAsm = mappa.ContainsKey(nomeAsmV) ? mappa[nomeAsmV] : (nuovoPrefisso + nomeAsmV);
     string mainNuovo = System.IO.Path.Combine(dirOut, nomeAsm);
     int okRef = 0, koRef = 0;
     object vObj = sw.GetDocumentDependencies2(mainNuovo, true, true, false);
     if (vObj != null) { string[] v = (string[])vObj;
-      for (int i = 0; i + 1 < v.Length; i += 2) { if (v[i+1].StartsWith(dirOut, StringComparison.OrdinalIgnoreCase)) okRef++; else koRef++; } }
+      for (int i = 0; i + 1 < v.Length; i += 2) {
+        if (v[i+1].StartsWith(dirOut, StringComparison.OrdinalIgnoreCase)) okRef++;
+        else if (!mappa.ContainsKey(NomeFileSicuro(v[i+1]))) okRef++;   // esterno legittimo (Toolbox)
+        else koRef++;
+      } }
     o.AppendLine("VERIFICA|" + okRef + "|" + koRef + "|" + mainNuovo);
     return o.ToString();
   }
 
   // applica i fattori di scala secondo le regole "parteRegex|quotaRegex|azione"
-  public static string Applica(string dirOut, string pathAsmNuovo, string[] regole, double sH, double sD) {
+  static int ConteggiaErrori(ModelDoc2 asmDoc, StringBuilder dett, string etichetta) {
+    int nErr = 0;
+    Feature ft = asmDoc.FirstFeature() as Feature;
+    while (ft != null) {
+      bool st; int ec = ft.GetErrorCode2(out st);
+      if (ec != 0) { nErr++; if (dett != null && nErr <= 10) dett.AppendLine("KO|" + etichetta + ft.Name + "|" + ec); }
+      if (ft.GetTypeName2() == "MateGroup") {
+        Feature sub = ft.GetFirstSubFeature() as Feature;
+        while (sub != null) { bool st2; int ec2 = sub.GetErrorCode2(out st2);
+          if (ec2 != 0) { nErr++; if (dett != null && nErr <= 10) dett.AppendLine("KO|" + etichetta + "vincolo " + sub.Name + "|" + ec2); }
+          sub = sub.GetNextSubFeature() as Feature; }
+      }
+      ft = ft.GetNextFeature() as Feature;
+    }
+    return nErr;
+  }
+
+  public static string Applica(string dirOut, string dirSorgente, string pathAsmNuovo, string[] regole, double sH, double sD) {
     SldWorks sw = Sw();
     StringBuilder o = new StringBuilder();
     double[] spessori = new double[]{ 0.019, 0.015, 0.014, 0.012, 0.010 };
@@ -133,22 +170,29 @@ public static class BotteCore {
       try {
       // SENTINELLA: ogni componente deve stare nella cartella nuova, altrimenti STOP
       Dictionary<string, ModelDoc2> parti = new Dictionary<string, ModelDoc2>();
+      Dictionary<string, bool> sospesi = new Dictionary<string, bool>();
       foreach (object oc in (object[])asm.GetComponents(false)) {
-        Component2 c = oc as Component2; if (c == null || c.IsSuppressed()) continue;
+        Component2 c = oc as Component2; if (c == null) continue;
+        if (c.IsSuppressed()) { string ns = c.Name2; if (ns != null && !sospesi.ContainsKey(ns)) { sospesi[ns] = true; o.AppendLine("SOSPESO|" + ns); } continue; }
         ModelDoc2 md = c.GetModelDoc2() as ModelDoc2; if (md == null) continue;
         string p = md.GetPathName(); if (p == null) continue;
-        if (!p.StartsWith(dirOut, StringComparison.OrdinalIgnoreCase)) {
+        // SENTINELLA: se un componente punta ancora al progetto ORIGINALE, stop assoluto
+        if (dirSorgente.Length > 0 && p.StartsWith(dirSorgente, StringComparison.OrdinalIgnoreCase)) {
           sw.CloseDoc(pathAsmNuovo);
-          return "ABORT|il componente " + System.IO.Path.GetFileName(p) + " NON sta nella cartella nuova: nessuna quota toccata.";
+          return "ABORT|il componente " + NomeFileSicuro(p) + " punta ancora al progetto ORIGINALE: nessuna quota toccata.";
         }
+        // componenti esterni legittimi (es. viteria Toolbox): mai toccati
+        if (!p.StartsWith(dirOut, StringComparison.OrdinalIgnoreCase)) { o.AppendLine("FUORI|" + NomeFileSicuro(p)); continue; }
         if (p.ToLower().EndsWith(".sldprt") && !parti.ContainsKey(p.ToLower())) parti[p.ToLower()] = md;
       }
+      // errori gia presenti PRIMA di toccare qualsiasi quota (ereditati dal progetto sorgente)
+      asmDoc.ForceRebuild3(false);
+      int errPrima = ConteggiaErrori(asmDoc, null, "");
       int nMod = 0, nFisse = 0, nNonMappate = 0;
       foreach (KeyValuePair<string, ModelDoc2> kv in parti) {
         ModelDoc2 md = kv.Value;
         string nomeParte = System.IO.Path.GetFileNameWithoutExtension(md.GetPathName());
-        int trattino = nomeParte.IndexOf('-');
-        string famiglia = (trattino >= 0 ? nomeParte.Substring(trattino + 1) : nomeParte).ToLower();
+        string famiglia = nomeParte.ToLower();   // le regole combaciano per contenuto, cosi funzionano sia "156-piano 1" sia "MEDIA - MEZZA - PIANO 1"
         Dictionary<string, Dimension> quote = new Dictionary<string, Dimension>();
         Feature f = md.FirstFeature() as Feature;
         while (f != null) {
@@ -161,6 +205,7 @@ public static class BotteCore {
           f = f.GetNextFeature() as Feature;
         }
         bool modificata = false;
+        StringBuilder nm = new StringBuilder(); int nMatch = 0, localNon = 0;
         foreach (KeyValuePair<string, Dimension> kq in quote) {
           Dimension dim = kq.Value;
           double[] vv = (double[])dim.GetSystemValue3(2, null); double v0 = vv[0];
@@ -171,13 +216,16 @@ public static class BotteCore {
           foreach (double s in spessori) if (Math.Abs(v0 - s) < 0.0008) { fissa = true; break; }
           if (!fissa && v0 < 0.0026) fissa = true;
           if (fissa) { nFisse++; continue; }
-          // cerca la prima regola che combacia
+          // cerca la prima regola che combacia (mai su quote sotto i 20 mm: troppo rischio di dettagli locali)
           string azione = null;
-          foreach (string r in regole) {
-            string[] p3 = r.Split(';');
-            if (Regex.IsMatch(famiglia, p3[0]) && Regex.IsMatch(nomeQ, "^" + p3[1] + "$", RegexOptions.IgnoreCase)) { azione = p3[2]; break; }
+          if (v0 >= 0.020) {
+            foreach (string r in regole) {
+              string[] p3 = r.Split(';');
+              if (Regex.IsMatch(famiglia, p3[0]) && Regex.IsMatch(nomeQ, "^" + p3[1] + "$", RegexOptions.IgnoreCase)) { azione = p3[2]; break; }
+            }
           }
-          if (azione == null) { nNonMappate++; o.AppendLine("NONMAP|" + famiglia + "|" + nomeQ + "|" + (v0*1000).ToString("0.##")); continue; }
+          if (azione == null) { localNon++; nm.AppendLine("NONMAP|" + famiglia + "|" + nomeQ + "|" + (v0*1000).ToString("0.##")); continue; }
+          nMatch++;
           double scala = (azione == "sH") ? sH : (azione == "sD") ? sD : 1.0;
           if (Math.Abs(scala - 1.0) < 1e-9) { nFisse++; continue; }
           double v1 = v0 * scala;
@@ -185,23 +233,15 @@ public static class BotteCore {
           o.AppendLine("MOD|" + famiglia + "|" + nomeQ + "|" + (v0*1000).ToString("0.##") + "|" + (v1*1000).ToString("0.##") + "|" + azione);
           nMod++; modificata = true;
         }
+        // parte estranea alla botte (bottiglie, bicchieri, decorazioni...): intatta, una riga sola
+        if (nMatch == 0 && localNon > 0) { o.AppendLine("ESTRANEA|" + famiglia + "|" + localNon); }
+        else { o.Append(nm.ToString()); nNonMappate += localNon; }
         if (modificata) md.EditRebuild3();
       }
-      // ricostruzione completa e conteggio errori
+      // ricostruzione completa e conteggio errori DOPO le modifiche
       asmDoc.ForceRebuild3(false);
-      int nErr = 0; StringBuilder dett = new StringBuilder();
-      Feature ft = asmDoc.FirstFeature() as Feature;
-      while (ft != null) {
-        bool st; int ec = ft.GetErrorCode2(out st);
-        if (ec != 0) { nErr++; if (nErr <= 10) dett.AppendLine("KO|" + ft.Name + "|" + ec); }
-        if (ft.GetTypeName2() == "MateGroup") {
-          Feature sub = ft.GetFirstSubFeature() as Feature;
-          while (sub != null) { bool st2; int ec2 = sub.GetErrorCode2(out st2);
-            if (ec2 != 0) { nErr++; if (nErr <= 10) dett.AppendLine("KO|vincolo " + sub.Name + "|" + ec2); }
-            sub = sub.GetNextSubFeature() as Feature; }
-        }
-        ft = ft.GetNextFeature() as Feature;
-      }
+      StringBuilder dett = new StringBuilder();
+      int nErr = ConteggiaErrori(asmDoc, dett, "");
       // misure finali
       double[] b = BoxAsm(asm);
       double ex = (b[3]-b[0])*1000, ey = (b[4]-b[1])*1000, ez = (b[5]-b[2])*1000;
@@ -210,7 +250,7 @@ public static class BotteCore {
       foreach (KeyValuePair<string, ModelDoc2> kv in parti) kv.Value.Save3(1, ref errs, ref warns);
       asmDoc.Save3(1, ref errs, ref warns);
       sw.CloseDoc(pathAsmNuovo);
-      o.AppendLine("ESITO|" + nMod + "|" + nFisse + "|" + nNonMappate + "|" + nErr + "|" + lati[2].ToString("0.#") + "|" + lati[1].ToString("0.#"));
+      o.AppendLine("ESITO|" + nMod + "|" + nFisse + "|" + nNonMappate + "|" + errPrima + "~" + nErr + "|" + lati[2].ToString("0.#") + "|" + lati[1].ToString("0.#"));
       o.Append(dett.ToString());
       } catch (Exception ex) { try { sw.CloseDoc(pathAsmNuovo); } catch {} return "ERR|" + ex.Message; }
     } finally { sw.DocumentVisible(true, 1); sw.DocumentVisible(true, 2); }
@@ -245,13 +285,13 @@ $Regole = @(
     "costola;D6@Schizzo4;sD",
     "costola;D7@Schizzo4;sD",
     # piani (ripiani tondi)
-    "^piano;D1@Sketch1;sD",
-    "^piano;D2@Sketch4;sD",
-    "^piano;D2@CirPattern3;sD",
-    "^piano;D2@CirPattern4;sD",
-    "^piano;D1@Schizzo2;sD",
-    "^piano;D1@Schizzo3;sD",
-    "^piano;D2@Schizzo3;sD",
+    "piano;D1@Sketch1;sD",
+    "piano;D2@Sketch4;sD",
+    "piano;D2@CirPattern3;sD",
+    "piano;D2@CirPattern4;sD",
+    "piano;D1@Schizzo2;sD",
+    "piano;D1@Schizzo3;sD",
+    "piano;D2@Schizzo3;sD",
     # doghe / chiusure
     "chiusura anta;D1@Schizzo1;sD",
     "chiusura anta;D2@Schizzo1;sH",
@@ -311,10 +351,12 @@ function Avvia-Rigenerazione {
     $v = $rigaVer.Trim().Split('|')
     if ([int]$v[2] -gt 0) { Write-Host ("STOP: {0} riferimenti puntano ancora fuori dalla cartella nuova. Nessuna quota toccata." -f $v[2]) -ForegroundColor Red; return $null }
     $pathAsmNuovo = $v[3]
+    if (-not (Test-Path $pathAsmNuovo)) { Write-Host "STOP: l'assieme copiato non risulta su disco ($pathAsmNuovo)." -ForegroundColor Red; return $null }
     Write-Host ("  copia ok, {0} riferimenti verificati" -f $v[1]) -ForegroundColor Green
 
     Write-Host ("Applico le misure (altezza x{0:0.###}, diametro x{1:0.###})..." -f $sH, $sD)
-    $esitoApplica = [BotteCore]::Applica($DirDestinazione, $pathAsmNuovo, [string[]]$Regole, $sH, $sD)
+    $dirSorgente = [System.IO.Path]::GetDirectoryName($pathSorgente)
+    $esitoApplica = [BotteCore]::Applica($DirDestinazione, $dirSorgente, $pathAsmNuovo, [string[]]$Regole, $sH, $sD)
     if ($esitoApplica.StartsWith("ERR|") -or $esitoApplica.StartsWith("ABORT|")) { Write-Host $esitoApplica -ForegroundColor Red; return $null }
 
     $righe = $esitoApplica -split "`n"
@@ -322,6 +364,8 @@ function Avvia-Rigenerazione {
     $nonMappate = $righe | Where-Object { $_ -like "NONMAP|*" }
     $errori = $righe | Where-Object { $_ -like "KO|*" }
     $modifiche = $righe | Where-Object { $_ -like "MOD|*" }
+    $sospesi = $righe | Where-Object { $_ -like "SOSPESO|*" }
+    $estranee = $righe | Where-Object { $_ -like "ESTRANEA|*" }
 
     # report su file
     $report = @()
@@ -329,19 +373,24 @@ function Avvia-Rigenerazione {
     $report += "Sorgente: $pathSorgente"
     $report += "Nuovo:    $pathAsmNuovo"
     $report += ("Fattori:  altezza x{0:0.####}  diametro x{1:0.####}" -f $sH, $sD)
-    $report += ("Quote modificate: {0}   lasciate fisse: {1}   non mappate: {2}   errori ricostruzione: {3}" -f $esito[1], $esito[2], $esito[3], $esito[4])
+    $err2 = $esito[4].Split('~')   # errori prima~dopo le modifiche
+    $report += ("Quote modificate: {0}   lasciate fisse: {1}   non mappate: {2}   errori ricostruzione: {3} gia' presenti nell'originale, {4} dopo le modifiche" -f $esito[1], $esito[2], $esito[3], $err2[0], $err2[1])
     $report += ("Ingombro finale: {0} x {1} mm (prima: {2} x {3})" -f $esito[5], $esito[6], $H0, $D0)
     $report += ""
     $report += "--- MODIFICHE ---"
     $report += $modifiche | ForEach-Object { $q = $_.Trim().Split('|'); "  {0} / {1}: {2} -> {3} mm ({4})" -f $q[1], $q[2], $q[3], $q[4], $q[5] }
     if ($nonMappate) { $report += ""; $report += "--- QUOTE NON MAPPATE (lasciate come nell'originale: controllale) ---"
         $report += $nonMappate | ForEach-Object { $q = $_.Trim().Split('|'); "  {0} / {1} = {2} mm" -f $q[1], $q[2], $q[3] } }
+    if ($estranee) { $report += ""; $report += "--- PARTI ESTRANEE ALLA BOTTE (lasciate intatte: bottiglie, decorazioni, ecc.) ---"
+        $report += $estranee | ForEach-Object { $q = $_.Trim().Split('|'); "  {0} ({1} quote, nessuna toccata)" -f $q[1], $q[2] } }
+    if ($sospesi) { $report += ""; $report += "--- COMPONENTI SOSPESI (copiati ma NON riscalati: se li riattivi, controllane le misure) ---"
+        $report += $sospesi | ForEach-Object { "  " + $_.Trim().Split('|')[1] } }
     if ($errori) { $report += ""; $report += "--- ERRORI DI RICOSTRUZIONE ---"; $report += $errori | ForEach-Object { "  " + $_.Trim() } }
     $fileReport = Join-Path $DirDestinazione ($NumeroNuovo + "-rigenerazione-report.txt")
     [System.IO.File]::WriteAllLines($fileReport, $report, (New-Object System.Text.UTF8Encoding $true))
 
     Write-Host ""
-    Write-Host ("Quote modificate: {0} | fisse: {1} | non mappate: {2} | errori: {3}" -f $esito[1], $esito[2], $esito[3], $esito[4]) -ForegroundColor $(if ([int]$esito[4] -eq 0) { 'Green' } else { 'Yellow' })
+    Write-Host ("Quote modificate: {0} | fisse: {1} | non mappate: {2} | errori: {3} prima -> {4} dopo" -f $esito[1], $esito[2], $esito[3], $err2[0], $err2[1]) -ForegroundColor $(if ([int]$err2[1] -le [int]$err2[0]) { 'Green' } else { 'Yellow' })
     Write-Host ("Ingombro nuovo: {0} x {1} mm" -f $esito[5], $esito[6])
     Write-Host ("Report: {0}" -f $fileReport)
     return $pathAsmNuovo
