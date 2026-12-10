@@ -35,6 +35,8 @@
   input[type=number], input[type=text], select { border:1px solid #bbb; border-radius:6px; padding:5px 7px; font-size:13.5px; }
   input.q { width:64px; } input.sp { width:70px; } input.mm { width:92px; }
   input.vuoto { border-color:var(--rosso); background:#fff5f5; }
+  .riemp { display:flex; align-items:center; gap:4px; margin-top:4px; font-size:12px; color:#777; white-space:nowrap; cursor:pointer; }
+  .riemp.on { color:#b35c00; font-weight:600; }
   .griglia-imp { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px 22px; }
   .griglia-imp label { display:block; font-size:13px; color:#555; margin-bottom:3px; }
   .lastra { border:1px solid var(--bordo); border-radius:8px; padding:10px; margin:10px 0; background:#fcfbf8; page-break-inside:avoid; }
@@ -123,6 +125,14 @@
         <option value="300">5 minuti (massimo risparmio)</option>
       </select>
       <div class="piccolo">Più tempo = prova più disposizioni e tiene la migliore. Puoi fermarlo quando vuoi.</div>
+    </div>
+    <div id="w-riemp" hidden>
+      <label for="i-riemp">Pezzi da riempimento: dove metterli</label>
+      <select id="i-riemp">
+        <option value="pezzi">Solo nei vuoti: il ritaglio grande resta libero</option>
+        <option value="tutta">Su tutta la lastra, ritaglio compreso</option>
+      </select>
+      <div class="piccolo">Si aggiungono alla fine, a disposizione già decisa: i pezzi principali non si spostano e non si usano lastre in più. «Ritaglio grande» = profondo almeno 200 mm.</div>
     </div>
   </div>
   <h2 style="margin-top:18px">Lastre per spessore</h2>
@@ -782,7 +792,7 @@ const NestCore = (function () {
   // cfg:  {gap, margine, res, tempo (s), lastre: [{uid, nome, tipo, L, W, area, qta, seg?, ents?}]}  (lastre in ordine di priorita')
   // tipi: [{id, nome, seg, qta, orient: [{a, m}]}]
   async function nestBase(cfg, tipi, onProg, ctrl) {
-    cfg = Object.assign({ sceltaK: 4, sceltaMm: 60, diagonali: true, dueLivelli: false, ricerca: 'locale', kPosaLoc: 1, lahc: 25, premio: 0.05, pScambio: 0.3, pSposta: 0.35, pBlocco: 0.1, riparti: 0 }, cfg);
+    cfg = Object.assign({ sceltaK: 4, sceltaMm: 60, diagonali: true, dueLivelli: false, ricerca: 'locale', kPosaLoc: 1, lahc: 25, premio: 0.05, pScambio: 0.3, pSposta: 0.35, pBlocco: 0.1, riparti: 0, riempSenza: 400 }, cfg);
     const rObs = cfg.gap + 2 * TOL, maxArea = Math.max(...cfg.lastre.map(d => d.L * d.W));
     let res = cfg.res, dGap = celleDistanza(rObs, res);      // cambiano a ogni tentativo
     const forme = new Map(), modelli = new Map(), bbT = new Map();
@@ -850,6 +860,8 @@ const NestCore = (function () {
       s[i] = Object.assign({}, t, { _t: t, orient: t.orient.filter(o => ((o.b === undefined ? o.a : o.b) + '|' + (o.m ? 1 : 0)) === g) });
       return s;
     };
+
+    if (cfg.fissi) return riempimento();
 
     for (;;) {
       let chiave;
@@ -964,6 +976,75 @@ const NestCore = (function () {
       return { lastre, nonPiazzati, costo, seq: istanze, dove, traccia, res, kPosa };
     }
 
+    // ---- fase finale: pezzi da riempimento ----
+    // Una sola lastra gia' disposta: i pezzi principali (cfg.fissi) sono ostacoli fermi e le zone cfg.vietate
+    // (il ritaglio da conservare) non si toccano. Si mettono piu' pezzi da riempimento possibile, poi si
+    // toglie un gruppetto e si riprova la' attorno, tenendo il risultato solo se non peggiora.
+    async function riempimento() {
+      const def = cfg.lastre[0], per = tipi.slice().sort((a, b) => areaT(b) - areaT(a));
+      const ost = [];
+      const blocca = (P) => ost.push({ seg: P, bb: ingombro(P), r: rObs });
+      cfg.fissi.forEach(blocca);
+      for (const z of cfg.vietate || []) blocca(Float64Array.from([z.x0, z.y0, z.x1, z.y0, z.x1, z.y0, z.x1, z.y1, z.x1, z.y1, z.x0, z.y1, z.x0, z.y1, z.x0, z.y0]));
+      const pieno = modelloLastra(def, cfg, res);
+      pieno.pezzi = []; pieno.ost = [];
+      for (const P of cfg.fissi) {
+        const b = ingombro(P), r = Math.floor(b.x0 / res + 1e-9), c = Math.floor(b.y0 / res + 1e-9);
+        const ras = rasterizza(P, res, b.x0 - r * res, b.y0 - c * res); ras.dil = dilata(ras, dGap);
+        piazza(pieno, ras, r, c);
+      }
+      for (const z of cfg.vietate || []) {
+        const r0 = Math.max(0, Math.floor((z.x0 - rObs) / res)), r1 = Math.min(pieno.Lc, Math.ceil((z.x1 + rObs) / res));
+        const c0 = Math.max(0, Math.floor((z.y0 - rObs) / res)), c1 = Math.min(pieno.Wc, Math.ceil((z.y1 + rObs) / res));
+        for (let r = r0; r < r1; r++) { pieno.occ.fill(1, r * pieno.Wc + c0, r * pieno.Wc + c1); ricalcolaRiga(pieno, r); }
+      }
+      const somma = (lista) => lista.reduce((s, x) => s + x.pz.area, 0);
+      const ristretto = (t) => {                                   // lo stesso pezzo obbligato a un solo orientamento
+        const k = (o) => (o.b === undefined ? o.a : o.b) + '|' + (o.m ? 1 : 0), g = [...new Set(t.orient.map(k))], q = g[rnd(g.length)];
+        return Object.assign({}, t, { orient: t.orient.filter(o => k(o) === q) });
+      };
+      let best = [], bestA = 0;
+      const riempi = async (tenuti, caso, zona) => {
+        const sh = nuovaLastra(def, pieno, cfg), lista = tenuti.slice(), vivi = per.slice();
+        sh.zona = zona || null;
+        for (const o of ost) sh.ost.push(o);
+        for (const x of tenuti) { piazza(sh, x.ras, x.R, x.C); sh.ost.push(x.ob); }
+        while (vivi.length && lista.length < 5000) {
+          const i = caso && Math.random() < 0.3 ? rnd(vivi.length) : 0, t = vivi[i];   // di norma prima i piu' grandi
+          if ((caso && Math.random() < 0.5 && provaSu(sh, ristretto(t))) || provaSu(sh, t)) lista.push(ultimo); else vivi.splice(i, 1);
+          const pz = pausa();
+          if (pz) { if (onProg) onProg({ giro, frac: frazione(1, 1), riemp: best.length }); await pz; if (ctrl && ctrl.stop && best.length) return null; }
+        }
+        return lista;
+      };
+      for (const k of [1, 0.5, 0]) {                                // prime passate: regole di posa diverse
+        giro++; kPosa = k;
+        const l = await riempi([], false); if (!l) break;
+        const a = somma(l); if (a > bestA + 1) { best = l; bestA = a; }
+        if (!l.length) break;                                       // non ci sta proprio niente
+      }
+      let cur = best, curA = bestA, senza = 0;
+      while (best.length && senza < cfg.riempSenza && ora() - t0 < durata && !(ctrl && ctrl.stop)) {
+        giro++; kPosa = [1, 1, 0.5, 0][rnd(4)];
+        const c = cur[rnd(cur.length)].pz.bb, cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+        const dist = (x) => Math.hypot((x.pz.bb.x0 + x.pz.bb.x1) / 2 - cx, (x.pz.bb.y0 + x.pz.bb.y1) / 2 - cy);
+        const via = 1 + rnd(Math.max(1, Math.min(12, Math.ceil(cur.length * 0.6))));
+        // cur e' «pieno» (non ci entra altro): i posti nuovi sono solo dove si tolgono i pezzi
+        const ord = cur.slice().sort((a, b) => dist(b) - dist(a)), nT = Math.max(0, cur.length - via), tolti = ord.slice(nT);
+        const zona = [Math.floor(Math.min(...tolti.map(x => x.pz.bb.x0)) / res) - dGap - 2, Math.ceil(Math.max(...tolti.map(x => x.pz.bb.x1)) / res) + dGap + 2];
+        const l = await riempi(ord.slice(0, nT), true, zona);
+        if (!l) break;
+        const a = somma(l);
+        if (a >= curA - 1) { cur = l; curA = a; }
+        if (a > bestA + 1) { best = l; bestA = a; senza = 0; } else senza++;
+        if (onProg) onProg({ giro, frac: frazione(1, 1), riemp: best.length });
+      }
+      const usata = best.reduce((m, x) => Math.max(m, x.pz.bb.x1), 0);
+      return { lastre: [{ uid: def.uid, nome: def.nome, tipo: def.tipo, L: def.L, W: def.W, seg: def.seg, ents: def.ents, areaLastra: def.area, usata, area: bestA, utilizzo: bestA / def.area,
+                 pezzi: best.map(({ pz: p }) => ({ id: p.id, nome: p.nome, a: p.o.a, m: p.o.m, tx: p.tx, ty: p.ty, bb: p.bb, P: p.P })) }],
+               nonPiazzati: [], costo: 0, riempimento: bestA, tentativi: giro };
+    }
+
     var ultimo;   // var: usata dal ciclo principale prima di questa riga
     function provaSu(sh, t) {
       // 1) posizione di griglia per ogni orientamento (tiene quelle entro «tolleranza» dalla migliore)
@@ -987,9 +1068,13 @@ const NestCore = (function () {
       for (const o of elenco) {
         const f = forma(t, o), r = f.ras;
         if (r.nr > sh.Lc || r.nc > sh.Wc) continue;
-        const start = sh.minR.has(f.key) ? sh.minR.get(f.key) : 0;
+        let start = sh.minR.has(f.key) ? sh.minR.get(f.key) : 0;
         if (start === Infinity) continue;
-        const limR = bestRiga < Infinity ? Math.floor(bestRiga + slack - kPosa * r.nr + 1e-9) : undefined;
+        let limR = bestRiga < Infinity ? Math.floor(bestRiga + slack - kPosa * r.nr + 1e-9) : undefined;
+        if (sh.zona) {                                             // riempimento: solo posizioni che toccano le righe appena liberate
+          start = Math.max(start, sh.zona[0] - r.nr);
+          limR = limR === undefined ? sh.zona[1] : Math.min(limR, sh.zona[1]);
+        }
         if (limR !== undefined && start > limR) continue;
         const pos = cerca(sh, r, start, limR);
         if (!pos) {
@@ -1044,6 +1129,7 @@ const NestCore = (function () {
   }
 
   function meglio(a, b) {
+    if (a.riempimento !== undefined) return a.riempimento > b.riempimento + 1;      // fase finale: conta solo l'area riempita
     if (a.nonPiazzati.length !== b.nonPiazzati.length) return a.nonPiazzati.length < b.nonPiazzati.length;
     if (Math.abs(a.costo - b.costo) > 1) return a.costo < b.costo;
     const ua = a.lastre.length ? a.lastre[a.lastre.length - 1].usata : 0, ub = b.lastre.length ? b.lastre[b.lastre.length - 1].usata : 0;
@@ -1077,6 +1163,14 @@ const NestCore = (function () {
       defMot.set(d.uid, d);
       return m;
     });
+    if (cfg.fissi) {
+      const [t0, t1] = V.t(cfg.lastre[0].L, cfg.lastre[0].W);
+      cfg = Object.assign({}, cfg, { fissi: cfg.fissi.map(S => {
+        const o = new Float64Array(S.length);
+        for (let i = 0; i < o.length; i += 2) { const x = S[i] - t0, y = S[i + 1] - t1; o[i] = a11 * x + a21 * y; o[i + 1] = a12 * x + a22 * y; }
+        return o;
+      }) });
+    }
     const tipiMot = tipi.map(t => Object.assign({}, t, { orient: t.orient.map(o => ({ a: Math.round(norm360(sg * (o.a - V.phi)) * 1000) / 1000, m: !!o.m !== !!V.s, b: o.b === undefined ? undefined : Math.round(norm360(sg * (o.b - V.phi)) * 1000) / 1000 })) }));
     const r = await nestBase(Object.assign({}, cfg, { lastre }), tipiMot, onProg, ctrl);
     if (!r) return r;
@@ -1091,7 +1185,15 @@ const NestCore = (function () {
         const tt = vero(p.tx, p.ty);
         return { id: p.id, nome: p.nome, a: Math.round(norm360(V.phi + sg * p.a) * 1000) / 1000, m: !!p.m !== !!V.s, tx: tt[0], ty: tt[1], bb: ingombro(P), P };
       });
-      // ritaglio: striscia libera dal lato opposto all'inizio, staccata da una linea a 'gap' dai pezzi
+      const libero = liberoDi(d, pezzi, cfg);
+      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi, libero, verso: cfg.verso || 'sx', gap: cfg.gap });
+    });
+    return r;
+  }
+
+  // ritaglio: striscia libera dal lato opposto all'inizio, staccata da una linea a 'gap' dai pezzi
+  function liberoDi(d, pezzi, cfg) {
+      const V = VERSI[cfg.verso] || VERSI.sx;
       let libero = null;
       if (d.tipo === 'rett' && pezzi.length) {
         const e = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -1105,9 +1207,30 @@ const NestCore = (function () {
         if (v === 'alto')  { const c = giu(e.y0); if (c > 0)   { rt = { x0: 0, y0: 0, x1: d.L, y1: c };   ln = [0, c, d.L, c]; } }
         if (rt) libero = { w: rt.x1 - rt.x0, h: rt.y1 - rt.y0, lato: V.lato, rett: rt, linea: ln };
       }
-      return Object.assign({}, l, { L: d.L, W: d.W, seg: d.seg, ents: d.ents, pezzi, libero, verso: cfg.verso || 'sx', gap: cfg.gap });
-    });
-    return r;
+      return libero;
+  }
+
+  // ---------------- pezzi da riempimento ----------------
+  // Prepara la fase finale su una lastra gia' disposta. dove: 'pezzi' = il ritaglio grande resta libero
+  // (solo le parti profonde almeno RIT_MIN mm: sotto e' scarto e si riempie), 'tutta' = tutta la lastra.
+  const RIT_MIN = 200;
+  function cfgRiempimento(cfg, l, def, dove) {
+    const vietate = [];
+    if (dove !== 'tutta') {
+      const orizz = cfg.verso === 'basso' || cfg.verso === 'alto', V = orizz ? l.W : l.L;
+      const rit = ritaglio(Object.assign({}, l, { tipo: 'rett' }), 'conserva');
+      for (const t of rit ? rit.tratti : []) if (V - t.w >= RIT_MIN) vietate.push({ x0: t.w, x1: V + 10, y0: t.u0 <= 0 ? -10 : t.u0, y1: t.u1 + (t === rit.tratti[rit.tratti.length - 1] ? 10 : 0) });
+    }
+    return Object.assign({}, cfg, { lastre: [Object.assign({}, def, { qta: 1 })], fissi: l.pezzi.map(p => p.P), vietate });
+  }
+  // Aggiunge alla lastra i pezzi trovati. Vanno per primi: nel DXF si tagliano prima dei principali,
+  // cosi' quelli messi dentro un foro sono gia' tagliati quando il foro si stacca.
+  function unisciRiempimento(l, r, cfg) {
+    const x = r && r.lastre[0]; if (!x || !x.pezzi.length) return 0;
+    l.pezzi = x.pezzi.map(p => Object.assign(p, { riemp: true })).concat(l.pezzi);
+    l.areaRiemp = x.area; l.area += x.area; l.utilizzo = l.area / l.areaLastra;
+    l.libero = liberoDi(l, l.pezzi, cfg);
+    return x.pezzi.length;
   }
 
   // ---------------- ritaglio a gradini ----------------
@@ -1115,7 +1238,8 @@ const NestCore = (function () {
   // e segue a gradini (solo 0/90 gradi) il profilo dei pezzi, sempre a distanza >= gap dai pezzi.
   // modo: 'dritto' (una linea sola), 'gradini' (scalini solo se fanno guadagnare >= 2 dm2, larghi >= 50 mm),
   //       'fini' (>= 0,4 dm2, larghi >= 20 mm).
-  const MODI_RIT = { dritto: { P: Infinity, wmin: 1 }, gradini: { P: 20000, wmin: 50 }, fini: { P: 4000, wmin: 20 } };
+  const MODI_RIT = { dritto: { P: Infinity, wmin: 1 }, gradini: { P: 20000, wmin: 50 }, fini: { P: 4000, wmin: 20 },
+                     conserva: { P: 100000, wmin: 300 } };   // parti di ritaglio che il riempimento non deve toccare
   function ritaglio(l, modo) {
     if (l.tipo !== 'rett' || !l.pezzi || !l.pezzi.length) return null;
     const v = l.verso || 'sx', g = (l.gap || 0) + TOL, L = l.L, W = l.W, M = MODI_RIT[modo] || MODI_RIT.gradini;
@@ -1188,7 +1312,7 @@ const NestCore = (function () {
     poly.push(glob(U, V));
     const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
     const bb = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-    return { segs, poly, area, bb, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0, gradini: tratti.length, lato: (VERSI[v] || VERSI.sx).lato };
+    return { segs, poly, area, bb, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0, tratti, gradini: tratti.length, lato: (VERSI[v] || VERSI.sx).lato };
   }
 
   // DXF del ritaglio: contorno con l'angolo dell'ingombro in (0,0), da ricaricare come «avanzo da DXF»
@@ -1307,7 +1431,7 @@ const NestCore = (function () {
     return out;
   }
 
-  return { TOL, parseDxf, segmenta, ingombro, orienta, orientamenti, rasterizza, dilata, celleDistanza, nest, meglio,
+  return { TOL, parseDxf, segmenta, ingombro, orienta, orientamenti, rasterizza, dilata, celleDistanza, nest, meglio, cfgRiempimento, unisciRiempimento,
            scriviDxfLastra, trasformaSeg, trasformaEnt, preparaAvanzo, anelli, ritaglio, dxfRitaglio };
 })();
 if (typeof module !== 'undefined') module.exports = NestCore;
@@ -1430,14 +1554,15 @@ if (typeof module !== 'undefined') module.exports = NestCore;
           '<span' + (p.corr ? ' class="on"' : '') + ' title="Correzione applicata al disegno originale">' + (p.corr ? (p.corr > 180 ? p.corr - 360 : '+' + p.corr) + '°' : '0°') + '</span>' +
           '<button type="button" data-ruota="-45" title="Gira il disegno di 45° in senso orario">↻</button></div></td>' +
         '<td><b>' + numero(p.id) + '</b> &nbsp;' + esc(p.nome) + '</td>' +
-        '<td><input type="number" class="q" min="0" step="1" data-k="qta" value="' + p.qta + '"></td>' +
-        '<td><input type="text" class="sp' + (p.spessore ? '' : ' vuoto') + '" data-k="spessore" value="' + esc(p.spessore) + '" placeholder="es. 19"></td>' +
+        '<td><input type="number" class="q" min="0" step="1" data-k="qta" ' + (p.riemp ? 'value="" placeholder="a scorta" disabled style="width:78px"' : 'value="' + p.qta + '"') + '>' +
+          '<label class="riemp' + (p.riemp ? ' on' : '') + '" title="Pezzo da tenere a scorta: senza quantità, si infila nei vuoti che restano dopo aver disposto tutti gli altri"><input type="checkbox" data-k="riemp"' + (p.riemp ? ' checked' : '') + '> riempimento</label></td>' +
+        '<td><input type="text" list="sp-usati" class="sp' + (p.spessore ? '' : ' vuoto') + '" data-k="spessore" value="' + esc(p.spessore) + '" placeholder="es. 19"></td>' +
         '<td>' + fmt(p.w, 1) + ' × ' + fmt(p.h, 1) + '</td>' +
         '<td><select data-k="rot">' + opzioni(ETICH_ROT, p.rot) + '</select></td>' +
         '<td><select data-k="spec">' + opzioni(ETICH_SPEC, p.spec) + '</select></td>' +
         '</tr>';
     }
-    h += '</tbody></table>';
+    h += '</tbody></table><datalist id="sp-usati">' + [...new Set(S.parti.map(p => p.spessore).filter(Boolean))].map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
     $('tab-parti').innerHTML = h;
   }
 
@@ -1467,6 +1592,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     else if (k === 'spessore') { p.spessore = ev.target.value.trim(); ev.target.classList.toggle('vuoto', !p.spessore); }
     else if (k === 'rot') p.rot = ev.target.value;
     else if (k === 'spec') p.spec = ev.target.value;
+    else if (k === 'riemp') { p.riemp = ev.target.checked; disegnaTabella(); }
     disegnaGruppi();
   });
 
@@ -1474,10 +1600,10 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   function gruppi() {
     const g = new Map();
     for (const p of S.parti) {
-      if (!p.incl || p.qta <= 0) continue;
+      if (!p.incl || (p.qta <= 0 && !p.riemp)) continue;
       const k = p.spessore || '';
-      if (!g.has(k)) g.set(k, []);
-      g.get(k).push(p);
+      if (!g.has(k)) { const a = []; a.riemp = []; g.set(k, a); }
+      (p.riemp ? g.get(k).riemp : g.get(k)).push(p);
     }
     return [...g.entries()].sort((a, b) => (parseFloat(b[0].replace(',', '.')) || 0) - (parseFloat(a[0].replace(',', '.')) || 0));
   }
@@ -1499,13 +1625,22 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     LS.set('formati.' + sp, lastreDi(sp).filter(l => l.tipo === 'rett').map(l => ({ nome: l.nome, L: l.L, W: l.W, qta: l.qta })));
   }
 
+  // pezzi da riempimento senza nessun pezzo principale dello stesso spessore: non c'e' una lastra da riempire
+  function soloRiemp(sp, pp) {
+    const nomi = pp.riemp.map(p => '<b>' + esc(p.nome) + '</b>').join(', ');
+    return sp ? nomi + ': da riempimento, ma per «' + esc(etichSp(sp)) + '» non c\'è nessun pezzo principale. Scrivi lo stesso spessore/materiale dei pezzi da tagliare.'
+      : nomi + ': manca lo <b>spessore</b>. Scegli lo stesso dei pezzi principali, così il programma sa su quale lastra metterlo.';
+  }
+
   function disegnaGruppi() {
     const gg = gruppi();
+    $('w-riemp').hidden = !gg.some(([, pp]) => pp.riemp.length);
     if (!gg.length) { $('tab-gruppi').innerHTML = '<div class="nota">Nessun pezzo incluso.</div>'; return; }
     let h = '';
     for (const [sp, pp] of gg) {
+      if (!pp.length) { h += '<div class="avviso">' + soloRiemp(sp, pp) + '</div>'; continue; }
       const nPz = pp.reduce((s, p) => s + p.qta, 0);
-      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>' + esc(titoloSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')</div>' +
+      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>' + esc(titoloSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')' + (pp.riemp.length ? ' + riempimento: ' + pp.riemp.map(p => esc(p.nome)).join(', ') : '') + '</div>' +
         '<table><thead><tr><th>Nome lastra</th><th title="Come la lastra sta sul piano del laser: la prima misura va in orizzontale (X), la seconda in verticale (Y)">Misure (mm) · orizzontale × verticale</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
       lastreDi(sp).forEach((l, i) => {
         h += '<tr data-uid="' + l.uid + '"><td><input type="text" data-k="nome" value="' + esc(l.nome) + '" placeholder="' + (l.tipo === 'dxf' ? 'avanzo' : 'es. multistrato') + '" style="width:160px"></td>';
@@ -1578,6 +1713,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     if (pr.spec != null && !caricaPreferenze.fatto) $('i-spec').checked = pr.spec;
     if (pr.tempo != null && !caricaPreferenze.fatto) $('i-tempo').value = String(pr.tempo);
     if (pr.verso && !caricaPreferenze.fatto) $('i-verso').value = pr.verso;
+    if (pr.riemp && !caricaPreferenze.fatto) $('i-riemp').value = pr.riemp;
     caricaPreferenze.fatto = true;
     $('w-passo').hidden = $('i-rot').value !== 'libera';
   }
@@ -1603,7 +1739,8 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     const gg = gruppi();
     if (!gg.length) errori.push('nessun pezzo incluso');
     const defsPer = {};
-    for (const [sp] of gg) {
+    for (const [sp, pp] of gg) {
+      if (!pp.length) { errori.push(soloRiemp(sp, pp)); continue; }
       const defs = [];
       for (const l of lastreDi(sp)) {
         const qta = String(l.qta).trim() === '' ? Infinity : Math.max(0, parseInt(l.qta, 10) || 0);
@@ -1634,7 +1771,8 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     }
     if (piccole.length) { msg('msg-imp', 'errore', piccole.join('<br>')); return; }
     msg('msg-imp', '', '');
-    LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo, verso });
+    const doveR = $('i-riemp').value;
+    LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo, verso, riemp: doveR });
 
     $('b-calcola').disabled = true; $('b-ferma').hidden = false; $('b-ferma').disabled = false; $('barra').hidden = false;
     $('b-ferma').textContent = tempo > 0 ? '■ Ferma e tieni il migliore' : '■ Ferma';
@@ -1652,17 +1790,35 @@ if (typeof module !== 'undefined') module.exports = NestCore;
         const [sp, pp] = gg[gi], defs = defsPer[sp];
         const maxArea = Math.max(...defs.map(d => d.L * d.W));
         const res = Math.max(1, Math.ceil(Math.sqrt(maxArea / 6.5e6) * 10) / 10);   // griglia base 1 mm (piu' grossa solo per lastre enormi)
-        const tipi = pp.map(p => ({ id: p.id, nome: p.nome, seg: p.seg, qta: p.qta,
-          orient: NestCore.orientamenti(p.rot || rot, passo, tollOn ? toll : 0, p.spec === 'si' ? true : p.spec === 'no' ? false : spec) }));
+        const tipoDi = p => ({ id: p.id, nome: p.nome, seg: p.seg, qta: p.riemp ? 1 : p.qta,
+          orient: NestCore.orientamenti(p.rot || rot, passo, tollOn ? toll : 0, p.spec === 'si' ? true : p.spec === 'no' ? false : spec) });
+        const tipi = pp.map(tipoDi);
         const nPzG = pp.reduce((a, p) => a + p.qta, 0);
         const tempoG = ottimizza ? Math.max(3, tempo * nPzG / totPz) : 0;
-        const ris = await nestParallelo({ gap, margine: marg, res, lastre: defs, tempo: tempoG, verso }, tipi, (info) => {
+        const cfg = { gap, margine: marg, res, lastre: defs, tempo: tempoG, verso };
+        const ris = await nestParallelo(cfg, tipi, (info) => {
           const mig = info.migliore ? ' · migliore finora: ' + info.migliore.lastre.length + (info.migliore.lastre.length === 1 ? ' lastra' : ' lastre') : '';
           $('stato').textContent = etichSp(sp) + ' · ' + info.giro + ' disposizioni provate' + (info.copie ? ' (' + info.copie + ' in parallelo)' : '') + (info.pezzo ? ' (pezzo ' + info.pezzo + '/' + info.di + ')' : '') + mig;
           barra.style.width = (100 * (gi + Math.min(1, info.frac || 0)) / gg.length).toFixed(1) + '%';
         }, S.ctrl);
         if (!ris) break;
-        risultati.push({ sp, gap, marg, res, ris });
+        const gr = { sp, gap, marg, res, ris };
+        risultati.push(gr);
+        // ultima fase: la disposizione e' decisa e resta ferma, i pezzi da riempimento vanno solo nei vuoti.
+        // Dopo «Ferma» si fa lo stesso ma in modo veloce; con «Ferma tutto» si salta.
+        if (pp.riemp.length && ris.lastre.length) {
+          gr.riemp = { ids: pp.riemp.map(p => p.id), saltato: false };
+          const tR = pp.riemp.map(tipoDi), nL = ris.lastre.length;
+          for (let li = 0; li < nL; li++) {
+            if (S.clic >= 2 || (S.ctrl.stop && tempo === 0)) { gr.riemp.saltato = true; break; }
+            const l = ris.lastre[li], rapido = !ottimizza || S.ctrl.stop;
+            const cR = NestCore.cfgRiempimento(Object.assign({}, cfg, { tempo: rapido ? 0 : Math.max(2, Math.min(30, Math.max(6, tempoG * 0.15)) / nL) }), l, defs.find(d => d.uid === l.uid), doveR);
+            const st = (q) => { $('stato').textContent = etichSp(sp) + ' · riempimento dei vuoti, lastra ' + (li + 1) + ' di ' + nL + (q ? ' · ' + q + (q === 1 ? ' pezzo' : ' pezzi') : ''); };
+            st(0);
+            const rR = await nestParallelo(cR, tR, (info) => st(info.riemp), rapido ? { stop: false } : S.ctrl);
+            NestCore.unisciRiempimento(l, rR, cfg);
+          }
+        }
       }
     } catch (e) {
       msg('msg-imp', 'errore', 'Errore durante il calcolo: ' + esc(e.message || e));
@@ -1693,7 +1849,7 @@ self.onmessage = async (e) => {
   try {
     const r = await NestCore.nest(d.cfg, d.tipi, (info) => {
       const t = Date.now(); if (t - ultimo < 300) return; ultimo = t;
-      self.postMessage({ tipo: 'prog', giro: info.giro, frac: info.frac, nL: info.migliore ? info.migliore.lastre.length : 0 });
+      self.postMessage({ tipo: 'prog', giro: info.giro, frac: info.frac, nL: info.migliore ? info.migliore.lastre.length : 0, riemp: info.riemp || 0 });
     }, ctrl);
     if (r) { delete r.seq; delete r.dove; }
     self.postMessage({ tipo: 'fine', r });
@@ -1728,9 +1884,9 @@ self.onmessage = async (e) => {
         w.onmessage = (e) => {
           const d = e.data;
           if (d.tipo === 'prog') {
-            Object.assign(st[i], { giro: d.giro, frac: d.frac, nL: d.nL });
+            Object.assign(st[i], { giro: d.giro, frac: d.frac, nL: d.nL, riemp: d.riemp });
             const nL = Math.min(...st.map(s => s.nL || Infinity));
-            if (onProg) onProg({ giro: st.reduce((a, s) => a + s.giro, 0), frac: Math.min(...st.map(s => (s.fine ? 1 : s.frac))), migliore: nL < Infinity ? { lastre: { length: nL } } : null, copie: nW });
+            if (onProg) onProg({ giro: st.reduce((a, s) => a + s.giro, 0), frac: Math.min(...st.map(s => (s.fine ? 1 : s.frac))), migliore: nL < Infinity ? { lastre: { length: nL } } : null, copie: nW, riemp: Math.max(...st.map(s => s.riemp || 0)) });
           } else { if (d.tipo === 'fine') st[i].r = d.r; finito(i); }
         };
         w.onerror = (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); finito(i); };
@@ -1772,7 +1928,7 @@ self.onmessage = async (e) => {
     for (const pz of l.pezzi) {
       const p = S.parti.find(x => x.id === pz.id);
       if (!p.anelli) p.anelli = NestCore.anelli(p.seg);
-      corpo += '<path d="' + pathAnelli(p.anelli, { a: pz.a, m: pz.m }, pz.tx, pz.ty, W) + '" fill="' + colore(p.id) + '" fill-opacity=".55" fill-rule="evenodd" stroke="#222" stroke-width="1" vector-effect="non-scaling-stroke"><title>' +
+      corpo += '<path d="' + pathAnelli(p.anelli, { a: pz.a, m: pz.m }, pz.tx, pz.ty, W) + '" fill="' + colore(p.id) + '" fill-opacity="' + (pz.riemp ? '.3' : '.55') + '" fill-rule="evenodd" stroke="' + (pz.riemp ? '#b35c00' : '#222') + '" stroke-width="' + (pz.riemp ? '1.5' : '1') + '" vector-effect="non-scaling-stroke"><title>' +
         numero(p.id) + ' · ' + esc(p.nome) + (pz.m ? ' (specchiato)' : '') + ' · ' + fmt(pz.a, 1) + '°</title></path>';
       const bw = pz.bb.x1 - pz.bb.x0, bh = pz.bb.y1 - pz.bb.y0;
       const fs = Math.min(Math.min(bw, bh) * 0.6, W / 22);
@@ -1792,7 +1948,7 @@ self.onmessage = async (e) => {
     for (const pz of l.pezzi) c.set(pz.id, (c.get(pz.id) || 0) + 1);
     return [...c.entries()].sort((a, b) => numero(a[0]) - numero(b[0])).map(([id, q]) => {
       const p = S.parti.find(x => x.id === id);
-      return '<span style="white-space:nowrap"><span style="display:inline-block;width:11px;height:11px;border:1px solid #555;vertical-align:-1px;background:' + colore(id) + '"></span> <b>' + numero(id) + '</b> ' + esc(p.nome) + ' ×' + q + '</span>';
+      return '<span style="white-space:nowrap"><span style="display:inline-block;width:11px;height:11px;border:1px solid #555;vertical-align:-1px;background:' + colore(id) + '"></span> <b>' + numero(id) + '</b> ' + esc(p.nome) + ' ×' + q + (l.pezzi.some(x => x.id === id && x.riemp) ? ' <span style="color:#b35c00">(riempimento)</span>' : '') + '</span>';
     }).join(' &nbsp; ');
   }
 
@@ -1814,6 +1970,14 @@ self.onmessage = async (e) => {
       const areaTot = r.lastre.reduce((s, l) => s + l.areaLastra, 0), areaPz = r.lastre.reduce((s, l) => s + l.area, 0);
       const perTipo = new Map(); for (const l of r.lastre) perTipo.set(l.nome, (perTipo.get(l.nome) || 0) + 1);
       h += '<div class="gruppo-tit">' + esc(titoloSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
+      if (gr.riemp) {
+        const q = new Map(gr.riemp.ids.map(id => [id, 0]));
+        for (const l of r.lastre) for (const pz of l.pezzi) if (pz.riemp) q.set(pz.id, q.get(pz.id) + 1);
+        const pos = [...q.entries()].filter(e => e[1]), dm = r.lastre.reduce((s, l) => s + (l.areaRiemp || 0), 0);
+        h += '<div class="' + (pos.length ? 'ok' : 'avviso') + '" style="margin:6px 0"><b>Pezzi da riempimento</b>: ' +
+          (gr.riemp.saltato ? (pos.length ? 'calcolo interrotto, finora ' : 'saltati perché hai fermato il calcolo.') : '') +
+          (pos.length ? pos.map(([id, v]) => '<b>' + numero(id) + '</b> ' + esc(S.parti.find(x => x.id === id).nome) + ' <b>×' + v + '</b>').join(' · ') + ' (' + fmt(dm / 1e6, 2) + ' m² recuperati dai vuoti)' : gr.riemp.saltato ? '' : 'nei vuoti rimasti non ne entra nessuno.') + '</div>';
+      }
       h += '<div class="cifre">Utilizzo medio ' + fmt(areaTot ? areaPz / areaTot * 100 : 0, 1) + '% · distanza tra pezzi ' + fmt(gr.gap, 1) + ' mm · margine ' + fmt(gr.marg, 1) + ' mm · ' + r.tentativi + (r.tentativi === 1 ? ' tentativo' : ' tentativi') + '</div>';
       if (r.nonPiazzati.length) {
         const c = new Map(); for (const x of r.nonPiazzati) c.set(x, (c.get(x) || 0) + 1);
@@ -1829,7 +1993,7 @@ self.onmessage = async (e) => {
             '<select class="rit-modo" data-g="' + gi_ + '" data-i="' + i + '" style="font-size:12px;padding:1px 4px">' +
             [['gradini', 'a gradini (segue i pezzi)'], ['fini', 'a gradini fini'], ['dritto', 'linea dritta']].map(([k, t]) => '<option value="' + k + '"' + (k === modo ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
             (ri ? dati : ' — aggiunge nel DXF della lastra solo la linea che lo stacca e salva il DXF del ritaglio da riusare come avanzo') + '</div>') : '';
-        h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + ' pezzi · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' +
+        h += '<div class="lastra"><div class="tit">Lastra ' + (i + 1) + ' di ' + n + ' · ' + esc(l.nome) + ' (' + fmt(l.L) + ' × ' + fmt(l.W) + ')' + ' · ' + l.pezzi.length + (l.areaRiemp ? ' pezzi (' + l.pezzi.filter(x => x.riemp).length + ' da riempimento)' : ' pezzi') + ' · utilizzo ' + fmt(l.utilizzo * 100, 1) + '%' + (l.areaRiemp ? ' (' + fmt((l.area - l.areaRiemp) / l.areaLastra * 100, 1) + '% senza riempimento)' : '') +
           (avanzo > 50 ? ' · ritaglio libero ' + lib.lato + ' ≈ ' + fmt(lib.w) + ' × ' + fmt(lib.h) + ' mm' : '') + '</div>' + spunta +
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
           (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n, l)) + '</b>') + '</div></div>';
