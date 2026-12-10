@@ -1548,6 +1548,15 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     salvaFormati(sp); disegnaGruppi();
   });
 
+  // «Usa 1250 × 2000 mm»: corregge le misure scritte in centimetri (non avvia il calcolo)
+  $('msg-imp').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-cm]'); if (!b) return;
+    const sp = b.dataset.cm, uid = b.dataset.uid.split(',').map(Number);
+    for (const l of lastreDi(sp)) if (uid.indexOf(l.uid) >= 0) { l.L = String(parseFloat(l.L) * 10); l.W = String(parseFloat(l.W) * 10); }
+    salvaFormati(sp); disegnaGruppi();
+    msg('msg-imp', 'ok', 'Misure corrette in millimetri: controllale e premi «Calcola disposizione».');
+  });
+
   $('file-avanzo').addEventListener('change', async (ev) => {
     const f = ev.target.files[0], sp = ev.target.dataset.sp; ev.target.value = '';
     if (!f) return;
@@ -1575,6 +1584,11 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   $('i-rot').addEventListener('change', () => { $('w-passo').hidden = $('i-rot').value !== 'libera'; });
 
   // ---------- calcolo ----------
+  // il pezzo (da solo) entra nella lastra? k = moltiplicatore delle misure (10 = «e se fossero centimetri?»)
+  function entra(p, d, marg, orient, k) {
+    const m = d.tipo === 'rett' ? 2 * marg : 0, L = d.L * k - m + 0.01, W = d.W * k - m + 0.01;
+    return orient.some(o => { const b = NestCore.ingombro(NestCore.orienta(p.seg, o)); return b.w <= L && b.h <= W; });
+  }
   async function calcola() {
     const errori = [];
     const gap = parseFloat($('i-gap').value), marg = parseFloat($('i-marg').value);
@@ -1604,6 +1618,21 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       defsPer[sp] = defs;
     }
     if (errori.length) { msg('msg-imp', 'errore', 'Prima di calcolare: ' + [...new Set(errori)].join(' · ')); return; }
+    // se nessun pezzo entra in nessuna lastra le misure sono sbagliate: si dice subito, senza girare a vuoto
+    const piccole = [];
+    for (const [sp, pp] of gg) {
+      const or = pp.map(p => NestCore.orientamenti(p.rot || rot, passo, tollOn ? toll : 0, p.spec === 'si' ? true : p.spec === 'no' ? false : spec));
+      const qualcuno = (defs, k) => pp.some((p, i) => defs.some(d => entra(p, d, marg, or[i], k)));
+      if (qualcuno(defsPer[sp], 1)) continue;
+      const rett = defsPer[sp].filter(d => d.tipo === 'rett');
+      let t = '<b>' + esc(titoloSp(sp)) + '</b>: nessun pezzo entra nella lastra' + (rett.length ? ' da ' + rett.map(d => fmt(d.L) + ' × ' + fmt(d.W) + ' mm').join(', ') : '') + '.';
+      // proposta «erano centimetri?» solo per misure da centimetri e solo se a ×10 ci entrano tutti i pezzi
+      const cm = rett.filter(d => Math.max(d.L, d.W) <= 450);
+      if (cm.length && pp.every((p, i) => cm.some(d => entra(p, d, marg, or[i], 10))))
+        t += ' Le misure vanno in <b>millimetri</b>: queste sembrano centimetri. <button class="btn mini" data-cm="' + esc(sp) + '" data-uid="' + cm.map(d => d.uid).join(',') + '">Usa ' + cm.map(d => fmt(d.L * 10) + ' × ' + fmt(d.W * 10)).join(', ') + ' mm</button>';
+      piccole.push(t);
+    }
+    if (piccole.length) { msg('msg-imp', 'errore', piccole.join('<br>')); return; }
     msg('msg-imp', '', '');
     LS.set('pref', { gap, marg, rot, passo, toll, tollOn, spec, tempo, verso });
 
