@@ -1230,13 +1230,15 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     }
     return [...g.entries()].sort((a, b) => (parseFloat(b[0].replace(',', '.')) || 0) - (parseFloat(a[0].replace(',', '.')) || 0));
   }
-  const etichSp = (sp) => sp ? sp + ' mm' : 'non indicato';
+  const etichSp = (sp) => !sp ? 'non indicato' : /^\d+([.,]\d+)?$/.test(sp) ? sp + ' mm' : sp;   // dal gestionale arriva il nome della materia prima
+  const titoloSp = (sp) => (!sp || /^\d+([.,]\d+)?$/.test(sp) ? 'Spessore ' : '') + etichSp(sp);   // «Spessore 15 mm» oppure «pioppo 15»
 
   function lastreDi(sp) {
     if (!S.lastre[sp]) {
       const salv = LS.get('formati.' + sp);
       let arr;
       if (Array.isArray(salv) && salv.length) arr = salv.map(f => ({ uid: S.uid++, tipo: 'rett', nome: f.nome || '', L: f.L || '', W: f.W || '', qta: f.qta || '' }));
+      else if (S.importPannello && sp === S.importSp) arr = [{ uid: S.uid++, tipo: 'rett', nome: S.importSp, L: S.importPannello.L, W: S.importPannello.W, qta: '' }];   // misure del pannello dall'anagrafica
       else { const v = LS.get('lastra.' + sp) || {}; arr = [{ uid: S.uid++, tipo: 'rett', nome: '', L: v.L || '', W: v.W || '', qta: '' }]; }
       S.lastre[sp] = arr;
     }
@@ -1252,7 +1254,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     let h = '';
     for (const [sp, pp] of gg) {
       const nPz = pp.reduce((s, p) => s + p.qta, 0);
-      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>Spessore ' + esc(etichSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')</div>' +
+      h += '<div class="grp" data-sp="' + esc(sp) + '"><div class="gtit"><b>' + esc(titoloSp(sp)) + '</b> · ' + nPz + ' pz (' + pp.length + (pp.length === 1 ? ' tipo' : ' tipi') + ')</div>' +
         '<table><thead><tr><th>Nome lastra</th><th title="Come la lastra sta sul piano del laser: la prima misura va in orizzontale (X), la seconda in verticale (Y)">Misure (mm) · orizzontale × verticale</th><th title="Quante ne hai a disposizione">Disponibili</th><th></th></tr></thead><tbody>';
       lastreDi(sp).forEach((l, i) => {
         h += '<tr data-uid="' + l.uid + '"><td><input type="text" data-k="nome" value="' + esc(l.nome) + '" placeholder="' + (l.tipo === 'dxf' ? 'avanzo' : 'es. multistrato') + '" style="width:160px"></td>';
@@ -1468,7 +1470,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       const r = gr.ris, n = r.lastre.length; totLastre += n;
       const areaTot = r.lastre.reduce((s, l) => s + l.areaLastra, 0), areaPz = r.lastre.reduce((s, l) => s + l.area, 0);
       const perTipo = new Map(); for (const l of r.lastre) perTipo.set(l.nome, (perTipo.get(l.nome) || 0) + 1);
-      h += '<div class="gruppo-tit">Spessore ' + esc(etichSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
+      h += '<div class="gruppo-tit">' + esc(titoloSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
       h += '<div class="cifre">Utilizzo medio ' + fmt(areaTot ? areaPz / areaTot * 100 : 0, 1) + '% · distanza tra pezzi ' + fmt(gr.gap, 1) + ' mm · margine ' + fmt(gr.marg, 1) + ' mm · ' + r.tentativi + (r.tentativi === 1 ? ' tentativo' : ' tentativi') + '</div>';
       if (r.nonPiazzati.length) {
         const c = new Map(); for (const x of r.nonPiazzati) c.set(x, (c.get(x) || 0) + 1);
@@ -1551,6 +1553,41 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     if (!h) msg('msg-ris', 'ok', out.length + ' file scaricati nella cartella Download.');
   }
 
+  // ---------- arrivo dal gestionale (Piano produzione → ✂ Nesting) ----------
+  // Il gestionale lascia in localStorage (stessa origine) l'elenco dei pezzi con il link al DXF.
+  async function importaDalGestionale() {
+    if (!/[?&]import=1\b/.test(location.search)) return;
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem('nesting.import') || 'null'); localStorage.removeItem('nesting.import'); } catch (e) { }
+    if (!p || !Array.isArray(p.pezzi) || !p.pezzi.length) {
+      msg('msg-apri', 'avviso', 'Nessun elenco ricevuto dal gestionale (forse la pagina è stata ricaricata): riapri il nesting dal <b>Piano produzione → ✂ Nesting</b>, oppure carica i DXF qui sotto.');
+      return;
+    }
+    const etich = 'commesse ' + (p.commesse || []).join(', ');
+    msg('msg-apri', '', 'Scarico ' + p.pezzi.length + ' DXF dal gestionale…');
+    const files = [], errori = [];
+    await Promise.all(p.pezzi.map(async (x) => {
+      try {
+        const r = await fetch(x.url, { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        files.push({ nome: x.nome + '.dxf', testo: await r.text() });
+      } catch (e) { errori.push(esc(x.nome) + ' (' + esc(e.message || e) + ')'); }
+    }));
+    const pulito = (s) => String(s).replace(/[;\r\n]+/g, ' ');
+    const sp = pulito(p.materia).trim();
+    const csv = 'nome;quantita;spessore_mm\n' + p.pezzi.map(x => pulito(x.nome) + ';' + x.qta + ';' + sp).join('\n');
+    S.cartelle = []; S.parti = [];
+    S.importSp = sp.replace('.', ','); S.importPannello = p.pannello || null;
+    document.title = 'Nesting — ' + sp;
+    caricaParti(files, csv, etich);
+    const nPz = S.parti.reduce((s, x) => s + x.qta, 0);
+    let t = '<b>Dal gestionale</b>: ' + esc(etich) + ' · materiale <b>' + esc(sp) + '</b> · ' + S.parti.length + ' tipi di pezzo, ' + nPz + ' pezzi.';
+    if (p.pannello) t += ' Lastra proposta dalle misure del pannello in anagrafica (' + fmt(p.pannello.L) + ' × ' + fmt(p.pannello.W) + '): controllala.';
+    if (p.senzaDxf && p.senzaDxf.length) t += '<br>⚠ <b>Senza DXF, non inclusi</b>: ' + p.senzaDxf.map(x => esc(x.nome) + ' ×' + x.qta).join(', ') + ' (caricali in Materiali → 📐).';
+    if (errori.length) t += '<br>⚠ <b>DXF non scaricati</b>: ' + errori.join(', ');
+    msg('msg-apri', (errori.length || (p.senzaDxf && p.senzaDxf.length)) ? 'avviso' : 'ok', t);
+  }
+
   $('b-apri').addEventListener('click', () => apriCartella(false));
   $('b-aggiungi').addEventListener('click', () => apriCartella(true));
   $('b-file').addEventListener('click', () => { $('file-fallback').dataset.aggiungi = '1'; $('file-fallback').click(); });
@@ -1563,6 +1600,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
   });
   $('b-salva').addEventListener('click', salva);
   $('b-stampa').addEventListener('click', () => window.print());
+  importaDalGestionale();
 })();
 </script>
 </body>

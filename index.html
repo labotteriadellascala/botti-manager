@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Importa da SolidWorks: segnaposto del riquadro non più scambiabile per dati veri («Incolla qui con Ctrl+V…») e avviso esplicito quando Chrome blocca la lettura automatica degli appunti, con l'alternativa manuale.">v3.60 — 08/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Nesting dal gestionale: ogni semilavorato può avere il suo DXF (Materiali → 📐, anche una cartella intera); dal Piano produzione «✂ Nesting» scegli commesse e materia prima e si apre il nesting con pezzi e quantità già caricati.">v3.61 — 10/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.60';
+window.APP_VERSION = '3.61';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3378,7 +3378,7 @@ function nav(page, el) {
   actions.innerHTML = '';
   actions.style.display = '';   // il Registro Finanziario (schede ≠ Movimenti) la nasconde: va rimostrata a ogni cambio pagina
   if(page==='ordini') actions.innerHTML=`<button class="btn btn-primary" onclick="nav('nuovo-ordine',document.querySelector('.nav-item:nth-child(3)'))">+ Nuovo ordine</button> <button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
-  if(page==='produzione') actions.innerHTML=`<button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
+  if(page==='produzione') actions.innerHTML=`<button class="btn btn-sm" onclick="apriNestingCommesse()" title="Scegli le commesse e il materiale: si apre il nesting con i pezzi già caricati">✂ Nesting</button> <button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
   if(page==='prodotti') actions.innerHTML=`<button class="btn btn-primary" onclick="showModalNuovoProdotto()">+ Nuovo prodotto</button>`;
 
 
@@ -6803,6 +6803,7 @@ function renderMateriali() {
     </div>
     <button class="btn btn-primary" onclick="showModalNuovoMateriale()">+ Nuovo materiale / semilavorato</button>
     <button class="btn" onclick="showModalEtichette()" style="margin-left:8px">🏷 Etichette QR magazzino</button>
+    <button class="btn" onclick="dxfCaricaCartella()" style="margin-left:8px" title="Associa i DXF (cartella DXF di SolidWorks) ai semilavorati, per il nesting">📐 Carica DXF</button>
   `;
 }
 
@@ -6852,12 +6853,275 @@ function buildGiacenzaRow(m, i, fabbQta) {
       ${esito}
       <input type="number" min="0" value="${g}" title="Giacenza a magazzino — modificabile" style="width:60px;text-align:right;font-family:var(--mono)" onchange="aggiornaGiacenzaPerNome('${nomeEsc}',this.value)">
       <span style="font-size:11px;color:var(--ink3);min-width:20px">${m.um}</span>
+      ${_dxfBottoneRiga(m)}
       <button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:11px" onclick="showModalModificaMaterialePerNome('${nomeEsc}')">✏</button>
       <button class="btn btn-sm btn-ghost" title="Duplica: stesse caratteristiche, nuovo codice" style="padding:2px 6px;font-size:11px" onclick="duplicaMaterialePerNome('${nomeEsc}')">⧉</button>
       <button class="btn btn-sm btn-danger" style="padding:2px 6px;font-size:11px" onclick="eliminaMaterialePerNome('${nomeEsc}')">×</button>
     </div>
   </div>`;
 }
+
+// ─── DXF DEI SEMILAVORATI (per il nesting) ───────────────────────────────────
+// Ogni semilavorato può avere il suo DXF (profilo 1:1 da tagliare al laser).
+// Il file sta nello Storage (bucket "allegati", cartella dxf/); sul materiale viaggia
+// solo il riferimento: m.dxf = {path, file, dim, ts}. Sostituendolo, il file vecchio
+// NON viene cancellato (resta in m.dxfPrec): niente perdite per un clic sbagliato.
+function _dxfUrl(m){ return (m && m.dxf && m.dxf.path) ? _urlAllegato(m.dxf.path) : ''; }
+function _dxfPathNuovo(nome){ return 'dxf/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8) + '-' + _sanNomeFile(String(nome||'pezzo')) + '.dxf'; }
+async function _dxfCarica(nomeMat, file){
+  if(!file) throw new Error('nessun file');
+  if(!/\.dxf$/i.test(file.name)) throw new Error('non è un file .dxf');
+  if(file.size > 5*1024*1024) throw new Error('oltre 5 MB');
+  const testo = await file.text();
+  if(!/\bSECTION\b/.test(testo) || !/\bENTITIES\b/.test(testo)) throw new Error('il file non sembra un DXF valido');
+  const path = _dxfPathNuovo(nomeMat);
+  const { error } = await sb.storage.from('allegati').upload(path, new Blob([testo], {type:'text/plain'}), { contentType:'text/plain', upsert:false });
+  if(error) throw new Error(error.message + (/mime|type/i.test(error.message) ? ' — nello Storage di Supabase il bucket «allegati» accetta solo alcuni tipi di file: aggiungi text/plain ai tipi consentiti' : ''));
+  return { path, file: file.name, dim: file.size, ts: new Date().toISOString() };
+}
+function _dxfAssegna(m, rif){
+  if(m.dxf && m.dxf.path && m.dxf.path!==rif.path) m.dxfPrec = m.dxf;
+  m.dxf = rif;
+}
+
+// pulsante sulla riga del materiale (solo semilavorati, o materiali che hanno già un DXF)
+function _dxfBottoneRiga(m){
+  const isSL = m.tipo && m.tipo.semilavorato;
+  if(!isSL && !(m.dxf && m.dxf.path)) return '';
+  const nomeEsc = (m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+  return m.dxf && m.dxf.path
+    ? `<button class="btn btn-sm" style="padding:2px 6px;font-size:11px;background:#EAF4EE;border-color:#9BC7A6" title="DXF: ${_esc(m.dxf.file||'')} — apri / sostituisci" onclick="dxfScheda('${nomeEsc}')">📐</button>`
+    : `<button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:11px;opacity:.55" title="Nessun DXF: clicca per caricarlo (serve per il nesting)" onclick="dxfScheda('${nomeEsc}')">📐</button>`;
+}
+
+window.dxfScheda = function(nome){
+  const m = (DB.get('materiali')||[]).find(x=>x.nome===nome);
+  if(!m) return;
+  const ha = m.dxf && m.dxf.path;
+  const html = `
+    <div style="font-size:13px;color:var(--ink2);margin-bottom:10px">Profilo 1:1 del pezzo per il nesting (lo crea il pulsante «DXF SolidWorks» sul Desktop).</div>
+    ${ha ? `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:12px">
+        <span style="font-size:22px">📐</span>
+        <span style="flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis">${_esc(m.dxf.file||'file.dxf')}<br><span style="color:var(--ink3);font-size:11px;font-family:var(--mono)">${_fmtPeso(m.dxf.dim)} · ${m.dxf.ts?fmtDate(m.dxf.ts):''}</span></span>
+        <a class="btn btn-sm" href="${_dxfUrl(m)}" target="_blank" rel="noopener" download>⬇ Scarica</a>
+      </div>` : `<div style="color:var(--ink3);font-size:13px;margin-bottom:12px">Nessun DXF associato.</div>`}
+    <label style="font-size:12px;color:var(--ink2)">${ha?'Sostituisci con':'Carica'} un file .dxf</label>
+    <input type="file" id="dxf-input" accept=".dxf" style="font-size:13px;display:block;margin-top:4px">
+    <div id="dxf-stato" style="font-size:12px;color:var(--accent);margin-top:8px;font-family:var(--mono)"></div>`;
+  const bott = [{label:'Chiudi', action:'closeModal()'}];
+  if(ha) bott.push({label:'Togli DXF', action:`dxfTogli('${(m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')`});
+  bott.push({label:'⬆ Carica', action:`dxfCaricaSingolo('${(m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')`, primary:true});
+  showModal('📐 DXF — '+_esc(m.nome), html, bott);
+};
+
+window.dxfCaricaSingolo = async function(nome){
+  const inp = document.getElementById('dxf-input'), st = document.getElementById('dxf-stato');
+  if(!inp || !inp.files || !inp.files[0]){ if(st) st.textContent='Scegli prima un file .dxf.'; return; }
+  if(st) st.textContent='Carico…';
+  try{
+    const rif = await _dxfCarica(nome, inp.files[0]);
+    const mat = DB.get('materiali')||[];
+    const m = mat.find(x=>x.nome===nome);
+    if(!m){ if(st) st.textContent='Materiale non trovato.'; return; }
+    _dxfAssegna(m, rif);
+    DB.set('materiali', mat);
+    closeModal();
+    if(typeof _refreshRigaGiacenza==='function') _refreshRigaGiacenza(nome);
+  }catch(e){ if(st) st.textContent='⚠ '+((e&&e.message)||e); }
+};
+
+window.dxfTogli = function(nome){
+  if(!confirm('Togliere il DXF da «'+nome+'»?\n\nIl file resta nell\'archivio, solo non è più associato al pezzo.')) return;
+  const mat = DB.get('materiali')||[];
+  const m = mat.find(x=>x.nome===nome);
+  if(!m) return;
+  if(m.dxf) m.dxfPrec = m.dxf;
+  delete m.dxf;
+  DB.set('materiali', mat);
+  closeModal();
+  if(typeof _refreshRigaGiacenza==='function') _refreshRigaGiacenza(nome);
+};
+
+// Caricamento di una cartella intera: ogni file si abbina al semilavorato con lo stesso nome
+// (stessa normalizzazione di «Importa da SolidWorks»); gli abbinamenti si possono correggere a mano.
+window._dxfLotto = [];
+window.dxfCaricaCartella = function(){
+  const html = `
+    <div style="font-size:13px;color:var(--ink2);margin-bottom:10px">Scegli i DXF (nella cartella <b>DXF</b> del progetto: Ctrl+A per prenderli tutti). Ogni file viene abbinato al semilavorato con lo stesso nome: controlla e correggi gli abbinamenti prima di caricare.</div>
+    <input type="file" id="dxf-lotto-input" accept=".dxf" multiple style="font-size:13px" onchange="dxfLottoLeggi(this)">
+    <div id="dxf-lotto-lista" style="margin-top:10px;max-height:55vh;overflow:auto"></div>
+    <div id="dxf-lotto-stato" style="font-size:12px;color:var(--accent);margin-top:8px;font-family:var(--mono)"></div>`;
+  showModal('📐 Carica DXF da una cartella', html, [
+    {label:'Chiudi', action:'closeModal()'},
+    {label:'⬆ Carica abbinati', action:'dxfLottoCarica()', primary:true}
+  ]);
+};
+
+window.dxfLottoLeggi = function(inp){
+  const mat = (DB.get('materiali')||[]).slice().sort((a,b)=>(a.nome||'').localeCompare(b.nome||''));
+  const perNorm = {};
+  mat.forEach(m=>{ const k=_rapNorm(m.nome); (perNorm[k]=perNorm[k]||[]).push(m.nome); });
+  window._dxfLotto = Array.from(inp.files||[]).filter(f=>/\.dxf$/i.test(f.name)).map(f=>{
+    const cand = perNorm[_rapNorm(f.name.replace(/\.dxf$/i,''))] || [];
+    return { file: f, dest: cand.length===1 ? cand[0] : '' };
+  });
+  const sl = mat.filter(m=>m.tipo && m.tipo.semilavorato);
+  const opts = (dest) => `<option value="">— non caricare —</option>` + sl.map(m=>`<option value="${_esc(m.nome)}" ${m.nome===dest?'selected':''}>${_esc(m.nome)}${m.dxf&&m.dxf.path?' (ha già un DXF)':''}</option>`).join('')
+    + (dest && !sl.some(m=>m.nome===dest) ? `<option value="${_esc(dest)}" selected>${_esc(dest)}</option>` : '');
+  const righe = window._dxfLotto.map((x,i)=>{
+    const m = mat.find(mm=>mm.nome===x.dest);
+    const nota = !x.dest ? '<span style="color:var(--red)">nessun semilavorato con questo nome</span>'
+      : (m && m.dxf && m.dxf.path ? '<span style="color:#9A6A00">sostituisce il DXF attuale</span>' : '<span style="color:var(--green)">nuovo</span>');
+    return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 0;border-top:1px solid var(--border);font-size:12px">
+      <span style="flex:1 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)" title="${_esc(x.file.name)}">${_esc(x.file.name)}</span>
+      <select style="flex:1 1 200px;min-width:0;font-size:12px" onchange="window._dxfLotto[${i}].dest=this.value">${opts(x.dest)}</select>
+      <span style="flex:0 0 auto;font-size:11px">${nota}</span>
+    </div>`;
+  }).join('');
+  const nAbb = window._dxfLotto.filter(x=>x.dest).length;
+  document.getElementById('dxf-lotto-lista').innerHTML = window._dxfLotto.length
+    ? `<div style="font-size:12px;color:var(--ink2);margin-bottom:4px">${window._dxfLotto.length} file · ${nAbb} abbinati in automatico</div>${righe}`
+    : '<div style="color:var(--ink3);font-size:13px">Nessun file .dxf scelto.</div>';
+};
+
+window.dxfLottoCarica = async function(){
+  const st = document.getElementById('dxf-lotto-stato');
+  const lotto = (window._dxfLotto||[]).filter(x=>x.dest);
+  if(!lotto.length){ if(st) st.textContent='Nessun file abbinato da caricare.'; return; }
+  const doppi = lotto.map(x=>x.dest).filter((d,i,a)=>a.indexOf(d)!==i);
+  if(doppi.length){ if(st) st.textContent='⚠ Lo stesso semilavorato è scelto per più file: '+[...new Set(doppi)].join(', '); return; }
+  const mat = DB.get('materiali')||[];
+  let ok = 0; const errori = [];
+  for(let i=0;i<lotto.length;i++){
+    const x = lotto[i];
+    if(st) st.textContent = 'Carico '+(i+1)+' di '+lotto.length+' — '+x.file.name+'…';
+    try{
+      const m = mat.find(mm=>mm.nome===x.dest);
+      if(!m){ errori.push(x.file.name+' (semilavorato non trovato)'); continue; }
+      const rif = await _dxfCarica(m.nome, x.file);
+      _dxfAssegna(m, rif); ok++;
+    }catch(e){ errori.push(x.file.name+' ('+((e&&e.message)||e)+')'); }
+  }
+  if(ok) DB.set('materiali', mat);   // una sola scrittura per tutto il lotto
+  if(st) st.textContent = (ok?'✓ '+ok+' DXF associati. ':'') + (errori.length?'⚠ Non caricati: '+errori.join(' · '):'');
+  if(ok && !errori.length){ setTimeout(()=>{ closeModal(); if(typeof renderMateriali==='function') renderMateriali(); }, 900); }
+};
+
+// ─── NESTING DAL PIANO PRODUZIONE ────────────────────────────────────────────
+// Scegli le commesse e la materia prima (= materiale + spessore): si apre il nesting
+// (strumenti/nesting.html, stessa origine) con i pezzi e le quantità già caricati.
+// Quantità = TUTTO il fabbisogno delle distinte (scelta di Andrea, 10/12/2026), non solo i mancanti.
+window._nestSel = new Set();
+window._nestTutti = false;
+const _NEST_STATI = ['Inserito','Da sviluppare','In lavorazione 1','In lavorazione 2','Completato','Saldato','Consegnato'];
+const _NEST_ETICH = {'Inserito':'Inserito','Da sviluppare':'Da sviluppare','In lavorazione 1':'Lav. 1','In lavorazione 2':'Lav. 2','Completato':'Completato','Saldato':'Saldato','Consegnato':'Consegnato'};
+
+window.apriNestingCommesse = function(){
+  window._nestSel = new Set();
+  showModal('✂ Nesting delle commesse', `
+    <div style="font-size:13px;color:var(--ink2);margin-bottom:8px">1 · Spunta le commesse da tagliare insieme.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+      <input type="text" id="nest-cerca" placeholder="🔍 Cerca numero, cliente, prodotto…" style="flex:1;min-width:180px" oninput="nestRenderLista()">
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--ink2);cursor:pointer"><input type="checkbox" style="width:auto" ${window._nestTutti?'checked':''} onchange="window._nestTutti=this.checked;nestRenderLista()"> anche completate/consegnate</label>
+    </div>
+    <div id="nest-lista" style="max-height:38vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px 8px"></div>
+    <div style="font-size:13px;color:var(--ink2);margin:12px 0 6px">2 · Scegli materiale e spessore (materia prima dei pezzi).</div>
+    <div id="nest-mp"></div>`, [
+    {label:'Annulla', action:'closeModal()'},
+    {label:'✂ Apri il nesting', action:'nestApri()', primary:true}
+  ]);
+  nestRenderLista();
+};
+
+function _nestProdottiDi(o){
+  const righe = o.righe && o.righe.length ? o.righe : [{prodotto:o.prodotto}];
+  return righe.map(r=>r.prodotto).filter(Boolean).join(', ');
+}
+
+window.nestRenderLista = function(){
+  const q = ((document.getElementById('nest-cerca')||{}).value||'').toLowerCase().trim();
+  const stati = window._nestTutti ? _NEST_STATI : _NEST_STATI.slice(0,4);
+  const ordini = (DB.get('ordini')||[]).filter(o=>stati.includes(o.stato));
+  const passa = o => !q || ((o.num||'')+' '+(o.cliente||'')+' '+_nestProdottiDi(o)).toLowerCase().includes(q);
+  let h = '';
+  stati.forEach(s=>{
+    const lista = ordini.filter(o=>o.stato===s && passa(o)).sort((a,b)=>String(a.num).localeCompare(String(b.num),'it',{numeric:true}));
+    if(!lista.length) return;
+    h += `<div style="font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink3);font-family:var(--mono);margin:8px 0 2px">${_NEST_ETICH[s]} (${lista.length})</div>`;
+    h += lista.map(o=>`<label style="display:flex;align-items:center;gap:8px;padding:6px 2px;border-top:1px solid var(--border);font-size:13px;cursor:pointer">
+        <input type="checkbox" style="width:auto;flex:0 0 auto" ${window._nestSel.has(o.id)?'checked':''} onchange="nestToggle('${o.id}',this.checked)">
+        <span class="text-mono" style="flex:0 0 auto;min-width:34px;color:var(--ink3)">${_esc(o.num||'')}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_esc(o.cliente||'')} <span style="color:var(--ink3);font-family:var(--mono);font-size:11px">${_esc(_nestProdottiDi(o))}</span></span>
+      </label>`).join('');
+  });
+  document.getElementById('nest-lista').innerHTML = h || '<div style="color:var(--ink3);font-size:13px;padding:8px 0">Nessuna commessa.</div>';
+  nestRenderMp();
+};
+
+window.nestToggle = function(id, on){ if(on) window._nestSel.add(id); else window._nestSel.delete(id); nestRenderMp(); };
+
+// pezzi delle commesse scelte, raggruppati per materia prima
+function _nestGruppi(){
+  const ordini = (DB.get('ordini')||[]).filter(o=>window._nestSel.has(o.id));
+  const ris = _fabbisognoDiOrdini(ordini);
+  const matMap = {}; (DB.get('materiali')||[]).forEach(m=>{ matMap[m.nome]=m; });
+  const gruppi = {}, senzaMp = [];
+  Object.keys(ris.fabb).forEach(nome=>{
+    const q = ris.fabb[nome]; if(!(q>0)) return;
+    const m = matMap[nome];
+    if(!m || !(m.tipo && m.tipo.semilavorato)) return;            // acquisti, materie prime, codici non in anagrafica: non si nestano
+    const mp = (m.materiaPrima||'').trim();
+    if(!mp){ senzaMp.push(nome); return; }
+    (gruppi[mp] = gruppi[mp] || []).push({ nome, qta:q, m });
+  });
+  return { ordini, gruppi, senzaMp, senzaDistinta: ris.senzaDistinta };
+}
+
+window.nestRenderMp = function(){
+  const box = document.getElementById('nest-mp'); if(!box) return;
+  if(!window._nestSel.size){ box.innerHTML = '<div style="color:var(--ink3);font-size:13px">Spunta almeno una commessa.</div>'; return; }
+  const g = _nestGruppi();
+  const nomi = Object.keys(g.gruppi).sort((a,b)=>a.localeCompare(b));
+  const sel = (document.querySelector('input[name="nest-mp"]:checked')||{}).value;
+  let h = nomi.length ? nomi.map((mp,i)=>{
+    const pz = g.gruppi[mp], tot = pz.reduce((s,x)=>s+x.qta,0), senza = pz.filter(x=>!(x.m.dxf&&x.m.dxf.path));
+    const chk = sel ? sel===mp : i===0;
+    return `<label style="display:flex;align-items:flex-start;gap:8px;padding:7px 2px;border-top:1px solid var(--border);font-size:13px;cursor:pointer">
+      <input type="radio" name="nest-mp" value="${_esc(mp)}" style="width:auto;margin-top:2px" ${chk?'checked':''}>
+      <span style="flex:1;min-width:0"><b>${_esc(mp)}</b> — ${tot} pezzi (${pz.length} tipi)
+        ${senza.length?`<br><span style="color:var(--red);font-size:11px">⚠ ${senza.length} senza DXF (non verranno nestati): ${senza.map(x=>_esc(x.nome)).join(', ')}</span>`:''}</span>
+    </label>`;
+  }).join('') : '<div style="color:var(--ink3);font-size:13px">Nessun semilavorato con materia prima nelle distinte delle commesse scelte.</div>';
+  const avv = [];
+  if(g.senzaMp.length) avv.push('Semilavorati senza materia prima (non si sa su che lastra vanno): '+g.senzaMp.map(_esc).join(', '));
+  if(g.senzaDistinta.length) avv.push('Commesse senza distinta calcolabile: '+g.senzaDistinta.map(_esc).join(', '));
+  if(avv.length) h += `<div style="margin-top:8px;font-size:11px;color:#9A6A00">⚠ ${avv.join('<br>⚠ ')}</div>`;
+  box.innerHTML = h;
+};
+
+window.nestApri = function(){
+  if(!window._nestSel.size){ alert('Spunta almeno una commessa.'); return; }
+  const mp = (document.querySelector('input[name="nest-mp"]:checked')||{}).value;
+  if(!mp){ alert('Scegli materiale e spessore.'); return; }
+  const g = _nestGruppi();
+  const pz = g.gruppi[mp] || [];
+  const conDxf = pz.filter(x=>x.m.dxf && x.m.dxf.path);
+  if(!conDxf.length){ alert('Nessuno dei pezzi in «'+mp+'» ha un DXF associato.\n\nCaricali da Materiali (pulsante 📐).'); return; }
+  const mpMat = (DB.get('materiali')||[]).find(m=>m.nome===mp) || {};
+  const pacco = {
+    ts: Date.now(),
+    materia: mp,
+    commesse: g.ordini.map(o=>o.num||o.id),
+    pannello: (Number(mpMat.pannello_l1)>0 && Number(mpMat.pannello_l2)>0) ? { L:Number(mpMat.pannello_l1), W:Number(mpMat.pannello_l2) } : null,
+    pezzi: conDxf.map(x=>({ nome:x.nome, qta:x.qta, url:_dxfUrl(x.m) })),
+    senzaDxf: pz.filter(x=>!(x.m.dxf && x.m.dxf.path)).map(x=>({ nome:x.nome, qta:x.qta }))
+  };
+  try{ localStorage.setItem('nesting.import', JSON.stringify(pacco)); }
+  catch(e){ alert('Non riesco a passare i dati al nesting: '+((e&&e.message)||e)); return; }
+  const w = window.open('strumenti/nesting.html?import=1', '_blank');
+  if(!w){ alert('Il browser ha bloccato la nuova finestra: consenti i popup per il gestionale e riprova.'); return; }
+  closeModal();
+};
 
 // ─── Gestione materiali PER NOME (univoco) — evita il bug dell'indice dopo ordinamento/filtro ───
 function _trovaMaterialeIdx(nome) {
