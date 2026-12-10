@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Nesting dal gestionale: ogni semilavorato può avere il suo DXF (Materiali → 📐, anche una cartella intera); dal Piano produzione «✂ Nesting» scegli commesse e materia prima e si apre il nesting con pezzi e quantità già caricati.">v3.61 — 10/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Distinta SolidWorks con i DXF: il pulsante «Distinta SolidWorks» esporta anche i DXF dei pezzi piatti e li mette negli appunti; «Importa da SolidWorks» li associa da soli ai semilavorati (anteprima: nuovo / sostituisce / uguale).">v3.62 — 10/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.61';
+window.APP_VERSION = '3.62';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -6868,16 +6868,22 @@ function buildGiacenzaRow(m, i, fabbQta) {
 // NON viene cancellato (resta in m.dxfPrec): niente perdite per un clic sbagliato.
 function _dxfUrl(m){ return (m && m.dxf && m.dxf.path) ? _urlAllegato(m.dxf.path) : ''; }
 function _dxfPathNuovo(nome){ return 'dxf/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8) + '-' + _sanNomeFile(String(nome||'pezzo')) + '.dxf'; }
+// impronta del contenuto (FNV-1a 32 bit, a capo normalizzati): stessa impronta = stesso disegno, non si ricarica
+function _dxfHash(testo){ let x = 0x811c9dc5; const t = String(testo||'').replace(/\r/g,''); for(let i=0;i<t.length;i++){ x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193); } return (x>>>0).toString(16); }
+async function _dxfCaricaTesto(nomeMat, testo, nomeFile){
+  if(testo.length > 5*1024*1024) throw new Error('oltre 5 MB');
+  if(!/\bSECTION\b/.test(testo) || !/\bENTITIES\b/.test(testo)) throw new Error('il file non sembra un DXF valido');
+  const path = _dxfPathNuovo(nomeMat);
+  const blob = new Blob([testo], {type:'text/plain'});
+  const { error } = await sb.storage.from('allegati').upload(path, blob, { contentType:'text/plain', upsert:false });
+  if(error) throw new Error(error.message + (/mime|type/i.test(error.message) ? ' — nello Storage di Supabase il bucket «allegati» accetta solo alcuni tipi di file: aggiungi text/plain ai tipi consentiti' : ''));
+  return { path, file: nomeFile, dim: blob.size, h: _dxfHash(testo), ts: new Date().toISOString() };
+}
 async function _dxfCarica(nomeMat, file){
   if(!file) throw new Error('nessun file');
   if(!/\.dxf$/i.test(file.name)) throw new Error('non è un file .dxf');
   if(file.size > 5*1024*1024) throw new Error('oltre 5 MB');
-  const testo = await file.text();
-  if(!/\bSECTION\b/.test(testo) || !/\bENTITIES\b/.test(testo)) throw new Error('il file non sembra un DXF valido');
-  const path = _dxfPathNuovo(nomeMat);
-  const { error } = await sb.storage.from('allegati').upload(path, new Blob([testo], {type:'text/plain'}), { contentType:'text/plain', upsert:false });
-  if(error) throw new Error(error.message + (/mime|type/i.test(error.message) ? ' — nello Storage di Supabase il bucket «allegati» accetta solo alcuni tipi di file: aggiungi text/plain ai tipi consentiti' : ''));
-  return { path, file: file.name, dim: file.size, ts: new Date().toISOString() };
+  return _dxfCaricaTesto(nomeMat, await file.text(), file.name);
 }
 function _dxfAssegna(m, rif){
   if(m.dxf && m.dxf.path && m.dxf.path!==rif.path) m.dxfPrec = m.dxf;
@@ -8082,8 +8088,8 @@ function rapApplicaImport(items){
   const righe=items.map(it=>{
     const arch=matNorm.get(_rapNorm(it.nome));
     return arch
-      ? { modo:'esistente', nome:arch,   qty:it.qty, tipo:'semilavorato', um:'pz', materiaPrima:'' }
-      : { modo:'nuovo',     nome:it.nome, qty:it.qty, tipo:'semilavorato', um:'pz', materiaPrima:'' };
+      ? { modo:'esistente', nome:arch,   qty:it.qty, tipo:'semilavorato', um:'pz', materiaPrima:'', dxf:it.dxf||null }
+      : { modo:'nuovo',     nome:it.nome, qty:it.qty, tipo:'semilavorato', um:'pz', materiaPrima:'', dxf:it.dxf||null };
   });
   const vuote=_rapRighe.every(r=>!String(r.nome||'').trim());
   _rapRighe = vuote ? righe : _rapRighe.concat(righe);
@@ -8094,7 +8100,34 @@ window.rapImportaSW = function(){
     navigator.clipboard.readText().then(txt=>rapImportaSWBox(txt,false), ()=>rapImportaSWBox('',true));
   } else rapImportaSWBox('',true);
 };
+// DXF arrivati con la distinta (riga finale "#DXF-GZ:<base64 gzip di JSON {nome: testo}>",
+// la scrive strumenti/distinta-sw.ps1): non si mostra nel riquadro, si tiene qui.
+window._rapDxfRiga = '';
+function _rapSeparaDxf(testo){
+  const righe = String(testo||'').split(/\r?\n/);
+  const i = righe.findIndex(l=>l.trim().startsWith('#DXF-GZ:'));
+  if(i < 0) return { testo: String(testo||''), riga: '' };
+  const riga = righe[i].trim(); righe.splice(i,1);
+  return { testo: righe.join('\n').replace(/\s+$/,''), riga };
+}
+async function _rapDecodificaDxf(riga){
+  const bin = Uint8Array.from(atob(riga.slice('#DXF-GZ:'.length)), c=>c.charCodeAt(0));
+  const testo = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const obj = JSON.parse(testo), mappa = new Map();
+  Object.keys(obj).forEach(nome=>{ if(typeof obj[nome]==='string') mappa.set(_rapNorm(nome), { file: nome+'.dxf', testo: obj[nome] }); });
+  return mappa;
+}
+function _rapAvvisoDxf(){
+  const el = document.getElementById('rap-imp-dxf'); if(!el) return;
+  if(!window._rapDxfRiga){ el.innerHTML=''; return; }
+  el.innerHTML = '<div class="alert" style="display:block;background:#EAF4EE;border-left:3px solid var(--green);padding:8px 12px;margin-bottom:8px;font-size:12.5px">📐 <b>Con la distinta sono arrivati anche i DXF</b>: all\'import si associano da soli ai pezzi con lo stesso nome (li vedi nell\'anteprima prima di confermare).</div>';
+}
+window.rapImpControllaDxf = function(el){
+  const x = _rapSeparaDxf(el.value);
+  if(x.riga){ window._rapDxfRiga = x.riga; el.value = x.testo; _rapAvvisoDxf(); }
+};
 window.rapImportaSWBox = function(testo, bloccato){
+  const sep = _rapSeparaDxf(testo); testo = sep.testo; window._rapDxfRiga = sep.riga;
   showModal('Importa distinta da SolidWorks', `
     ${bloccato?`<div class="alert alert-amber" style="display:block;padding:8px 12px;margin-bottom:8px;font-size:12.5px"><b>Chrome non mi ha lasciato leggere gli appunti da solo.</b> Nessun problema: clicca nel riquadro e premi <b>Ctrl+V</b>. Per le prossime volte puoi consentire l'accesso agli appunti dall'icona 📋 in alto nella finestra.</div>`:''}
     <div style="font-size:12px;color:var(--ink3);margin-bottom:8px">
@@ -8102,7 +8135,8 @@ window.rapImportaSWBox = function(testo, bloccato){
       Con l'assieme aperto in SolidWorks, il doppio clic su <b>«Distinta SolidWorks»</b> (Desktop,
       oppure strumenti\\Distinta-SW-appunti.bat nella cartella del gestionale) copia la distinta negli appunti.
       Controlla, correggi se serve, poi Importa.</div>
-    <textarea id="rap-imp-testo" style="width:100%;min-height:200px;font-family:var(--mono);font-size:12px"
+    <div id="rap-imp-dxf"></div>
+    <textarea id="rap-imp-testo" style="width:100%;min-height:200px;font-family:var(--mono);font-size:12px" oninput="rapImpControllaDxf(this)"
       placeholder="Incolla qui con Ctrl+V la distinta copiata dagli appunti…"></textarea>
   `, [
     {label:'Annulla', action:'renderRapido()'},
@@ -8110,11 +8144,19 @@ window.rapImportaSWBox = function(testo, bloccato){
   ]);
   const el=document.getElementById('rap-imp-testo');
   if(el && testo) el.value=testo;   // via JS, mai interpolato nell'HTML
+  _rapAvvisoDxf();
 };
-window.rapImportaSWTesto = function(){
+window.rapImportaSWTesto = async function(){
   const el=document.getElementById('rap-imp-testo');
   const items=rapParseDistinta(el?el.value:'');
   if(!items.length){ alert('Nessuna riga riconosciuta: serve una riga per componente, tipo "383 - costola;6".'); return; }
+  if(window._rapDxfRiga){
+    try{
+      const mappa = await _rapDecodificaDxf(window._rapDxfRiga);
+      items.forEach(it=>{ const d = mappa.get(_rapNorm(it.nome)); if(d) it.dxf = d; });
+    }catch(e){ alert('I DXF arrivati con la distinta non sono leggibili ('+((e&&e.message)||e)+').\nImporto solo la distinta: i DXF puoi caricarli da Materiali → 📐.'); }
+    window._rapDxfRiga = '';
+  }
   rapApplicaImport(items);
 };
 
@@ -8151,6 +8193,7 @@ function renderRapido(){
     }
     return `<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
       ${base}${campi}
+      <span style="width:18px;flex:none;font-size:13px;text-align:center" title="${r.dxf?'DXF arrivato da SolidWorks: si associa al materiale alla conferma':''}">${r.dxf?'📐':''}</span>
       <input type="number" value="${r.qty}" min="1" step="1" oninput="rapSet(${i},'qty',this.value)" style="width:60px;flex:none;text-align:right" title="Quantità">
       <button class="btn btn-sm btn-danger" onclick="rapDelRiga(${i})" style="flex:none">×</button>
     </div>`;
@@ -8213,9 +8256,20 @@ function rapValida(righe, materiali, componentiProd){
   return {errori, avvisi, nuovi, comps};
 }
 
+// DXF delle righe: a quale materiale vanno e se cambiano qualcosa (PURA, testabile)
+function rapDxfPiano(righe, materiali){
+  const perNome = new Map(materiali.map(m=>[m.nome, m]));
+  return righe.filter(r=>r.dxf && String(r.nome||'').trim()).map(r=>{
+    const nome = String(r.nome).trim(), m = perNome.get(nome), h = _dxfHash(r.dxf.testo);
+    const stato = !(m && m.dxf && m.dxf.path) ? 'nuovo' : (m.dxf.h === h ? 'uguale' : 'sostituisce');
+    return { nome, file: r.dxf.file, testo: r.dxf.testo, h, stato };
+  });
+}
 window.rapAnteprima = function(){
   const prod=(DB.get('prodotti')||[]).find(p=>p.id===_rapProdId); if(!prod) return;
   const esito = rapValida(_rapRighe, DB.get('materiali')||[], prod.componenti||[]);
+  const dxfPiano = rapDxfPiano(_rapRighe, DB.get('materiali')||[]);
+  const dxfLbl = {nuovo:'<span style="color:var(--green)">nuovo</span>', sostituisce:'<span style="color:#9A6A00">sostituisce il DXF attuale</span>', uguale:'<span style="color:var(--ink3)">uguale a quello già associato</span>'};
   const tipoLbl={materiaPrima:'MP',semilavorato:'SL',acquisto:'ACQ'};
   const html = `
     ${esito.errori.length?`<div class="alert" style="display:block;background:var(--red-bg);border-left:3px solid var(--red);padding:8px 12px;margin-bottom:10px;font-size:12.5px"><b>Errori (bloccano la conferma):</b><br>${esito.errori.map(_esc).join('<br>')}</div>`:''}
@@ -8224,26 +8278,49 @@ window.rapAnteprima = function(){
       <table style="width:100%;font-size:12.5px;border-collapse:collapse;margin-bottom:12px">${esito.nuovi.map(x=>`<tr><td style="padding:2px 6px">${_esc(x.nome)}</td><td style="padding:2px 6px"><span class="badge badge-amber" style="font-size:9px">${tipoLbl[x.tipo]}</span></td><td style="padding:2px 6px;font-family:var(--mono)">${_esc(x.um)}</td><td style="padding:2px 6px;color:var(--ink3);font-size:11px">${x.materiaPrima?('← '+_esc(x.materiaPrima)):''}</td></tr>`).join('')}</table>`:''}
     ${esito.comps.length?`<div class="form-section-title">Componenti da aggiungere alla distinta (${esito.comps.length})</div>
       <table style="width:100%;font-size:12.5px;border-collapse:collapse">${esito.comps.map(c=>`<tr><td style="padding:2px 6px">${_esc(c.nome)}</td><td style="padding:2px 6px;text-align:right;font-family:var(--mono)">${c.qty} ${_esc(c.um)}</td></tr>`).join('')}</table>`:''}
+    ${dxfPiano.length?`<div class="form-section-title" style="margin-top:12px">📐 DXF da associare (${dxfPiano.filter(x=>x.stato!=='uguale').length} da caricare)</div>
+      <table style="width:100%;font-size:12.5px;border-collapse:collapse">${dxfPiano.map(x=>`<tr><td style="padding:2px 6px">${_esc(x.nome)}</td><td style="padding:2px 6px;font-size:11px;text-align:right">${dxfLbl[x.stato]}</td></tr>`).join('')}</table>`:''}
   `;
   const bottoni=[{label:'‹ Torna alla griglia', action:'renderRapido()'}];
   if(!esito.errori.length) bottoni.push({label:'✓ Conferma e scrivi', action:'rapConferma()', primary:true});
   showModal('Anteprima inserimento rapido', html, bottoni);
 };
 
-window.rapConferma = function(){
+window._rapInCorso = false;
+window.rapConferma = async function(){
+  if(window._rapInCorso) return;   // doppio clic durante il caricamento dei DXF
   const prodotti=DB.get('prodotti')||[];
   const prod=prodotti.find(p=>p.id===_rapProdId); if(!prod) return;
   const materiali=DB.get('materiali')||[];
   const esito = rapValida(_rapRighe, materiali, prod.componenti||[]);
   if(esito.errori.length){ rapAnteprima(); return; }   // difesa: mai scrivere con errori
+  // 0) DXF arrivati da SolidWorks: carico nello Storage quelli nuovi o cambiati
+  const dxfDaCaricare = rapDxfPiano(_rapRighe, materiali).filter(x=>x.stato!=='uguale');
+  const dxfRif = {}, dxfErr = [];
+  if(dxfDaCaricare.length){
+    window._rapInCorso = true;
+    showModal('📐 Carico i DXF…', '<div id="rap-dxf-stato" style="font-family:var(--mono);font-size:12px;color:var(--accent)"></div>', []);
+    try{
+      for(let i=0;i<dxfDaCaricare.length;i++){
+        const x = dxfDaCaricare[i];
+        const st = document.getElementById('rap-dxf-stato'); if(st) st.textContent = 'Carico '+(i+1)+' di '+dxfDaCaricare.length+' — '+x.nome+'…';
+        try{ dxfRif[x.nome] = await _dxfCaricaTesto(x.nome, x.testo, x.file); }
+        catch(e){ dxfErr.push(x.nome+' ('+((e&&e.message)||e)+')'); }
+      }
+    } finally { window._rapInCorso = false; }
+  }
   // 1) Creo i nuovi materiali: PRIMA le materie prime, POI chi le referenzia
   const ordinati=[...esito.nuovi.filter(x=>x.tipo==='materiaPrima'), ...esito.nuovi.filter(x=>x.tipo!=='materiaPrima')];
   ordinati.forEach(x=>{
-    materiali.push({ nome:x.nome, um:x.um, giacenza:0,
+    const nuovo = { nome:x.nome, um:x.um, giacenza:0,
       tipo:{ materiaPrima:x.tipo==='materiaPrima', semilavorato:x.tipo==='semilavorato', acquisto:x.tipo==='acquisto' },
-      materiaPrima: x.tipo==='semilavorato' ? (x.materiaPrima||'') : '' });
+      materiaPrima: x.tipo==='semilavorato' ? (x.materiaPrima||'') : '' };
+    if(dxfRif[x.nome]){ nuovo.dxf = dxfRif[x.nome]; delete dxfRif[x.nome]; }
+    materiali.push(nuovo);
   });
-  if(ordinati.length) DB.set('materiali', materiali);   // UNA sola scrittura (riscrittura completa: vale la solita cautela Giulia)
+  // DXF dei materiali già esistenti (il vecchio resta in dxfPrec)
+  Object.keys(dxfRif).forEach(nome=>{ const m = materiali.find(mm=>mm.nome===nome); if(m) _dxfAssegna(m, dxfRif[nome]); });
+  if(ordinati.length || Object.keys(dxfRif).length) DB.set('materiali', materiali);   // UNA sola scrittura (riscrittura completa: vale la solita cautela Giulia)
   // 2) Aggiungo i componenti alla distinta, sommando ai già presenti
   prod.componenti = prod.componenti||[];
   esito.comps.forEach(c=>{
@@ -8253,6 +8330,7 @@ window.rapConferma = function(){
   });
   DB.set('prodotti', prodotti);
   showModalDistinta(_rapProdId);   // torno alla distinta per vedere il risultato
+  if(dxfErr.length) setTimeout(()=>alert('Distinta salvata, ma questi DXF NON sono stati associati:\n\n'+dxfErr.join('\n')+'\n\nPuoi caricarli da Materiali → 📐.'), 50);
 };
 
 function showModalNuovoProdotto() {

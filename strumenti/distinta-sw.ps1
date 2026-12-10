@@ -11,6 +11,10 @@
 #         con le quantita' gia' moltiplicate per le ripetizioni;
 #       - componenti soppressi o "escludi da distinta" sono ignorati;
 #       - solo lettura: non modifica nulla in SolidWorks.
+#       - esporta anche i DXF dei pezzi piatti (dxf-sw.ps1 -PerDistinta, cartella
+#         DXF\ accanto all'assieme) e li aggiunge agli appunti in UNA riga finale
+#         "#DXF-GZ:<base64 di JSON {nome: testo DXF} compresso gzip>": il gestionale
+#         li associa da solo ai semilavorati durante l'import.
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
@@ -115,7 +119,34 @@ if ($esito.StartsWith("OK")) {
     $righe = $esito -split "`n"
     $assieme = $righe[1]
     $distinta = ($righe | Select-Object -Skip 2 | Where-Object { $_.Trim() -ne "" }) -join "`r`n"
-    Set-Clipboard -Value $distinta
+
+    # ── DXF dei pezzi: esportazione fresca + pacchetto per il gestionale ──
+    $rigaDxf = ''; $nDxf = 0; $senzaDxf = @()
+    try {
+        Write-Host "Esporto i DXF dei pezzi piatti (puo' richiedere qualche secondo)..."
+        $inizio = (Get-Date).AddSeconds(-2)
+        $outDxf = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "dxf-sw.ps1") -PerDistinta 2>&1
+        $dirDxf = Join-Path ([System.IO.Path]::GetDirectoryName($assieme)) "DXF"
+        $pacco = @{}
+        foreach ($riga in ($distinta -split "`r`n")) {
+            $nome = $riga.Substring(0, $riga.LastIndexOf(';'))
+            $f = Join-Path $dirDxf ($nome + ".dxf")
+            if ((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).LastWriteTime -ge $inizio)) {
+                $pacco[$nome] = [System.IO.File]::ReadAllText($f); $nDxf++
+            } else { $senzaDxf += $nome }
+        }
+        if ($nDxf -gt 0) {
+            $byte = [System.Text.Encoding]::UTF8.GetBytes(($pacco | ConvertTo-Json -Compress))
+            $ms = New-Object System.IO.MemoryStream
+            $gz = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Compress)
+            $gz.Write($byte, 0, $byte.Length); $gz.Close()
+            $rigaDxf = "#DXF-GZ:" + [Convert]::ToBase64String($ms.ToArray())
+        } else {
+            Write-Host "Nessun DXF esportato. Dettaglio:"; $outDxf | ForEach-Object { Write-Host ("   " + $_) }
+        }
+    } catch { Write-Host ("DXF non aggiunti: " + $_.Exception.Message) }
+
+    if ($rigaDxf) { Set-Clipboard -Value ($distinta + "`r`n" + $rigaDxf) } else { Set-Clipboard -Value $distinta }
     Write-Host ""
     Write-Host "Assieme: $assieme"
     Write-Host ("-" * 60)
@@ -123,6 +154,8 @@ if ($esito.StartsWith("OK")) {
     Write-Host ("-" * 60)
     $n = ($distinta -split "`r`n").Count
     Write-Host "$n voci COPIATE NEGLI APPUNTI."
+    if ($nDxf -gt 0) { Write-Host "$nDxf DXF aggiunti agli appunti (si associano da soli all'import)." }
+    if ($senzaDxf.Count -gt 0) { Write-Host ("Senza DXF (pezzi non piatti o non esportati): " + ($senzaDxf -join ', ')) }
     Write-Host "Ora in Botti Manager: Prodotti -> Inserimento rapido -> Importa da SolidWorks."
 } else {
     Write-Host $esito

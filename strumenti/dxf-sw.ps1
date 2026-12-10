@@ -11,7 +11,10 @@
 # Note: - solo lettura sui file CAD; scrive SOLO dentro la cartella DXF\
 #       - criterio "pezzo piatto": esistono due facce piane parallele simili
 #         a distanza (spessore) <= 80 mm
+# -PerDistinta: chiamato da distinta-sw.ps1 -> sempre l'assieme (mai la sola parte
+#   attiva), niente anteprima nel browser e niente attesa di INVIO.
 # ============================================================================
+param([switch]$PerDistinta)
 
 $ErrorActionPreference = 'Stop'
 
@@ -187,7 +190,7 @@ public static class DxfDump {
         return true;
     }
 
-    public static string Run() {
+    public static string Run(bool soloAssieme) {
         SldWorks sw;
         try { sw = (SldWorks)System.Runtime.InteropServices.Marshal.GetActiveObject("SldWorks.Application"); }
         catch { return "FATALE|SolidWorks non risulta aperto."; }
@@ -198,7 +201,7 @@ public static class DxfDump {
         List<Voce> voci = new List<Voce>();
         ModelDoc2 principale = null;
 
-        if (pAttivo != null && pAttivo.ToLower().EndsWith(".sldprt")) {
+        if (!soloAssieme && pAttivo != null && pAttivo.ToLower().EndsWith(".sldprt")) {
             // modalita' parte singola
             principale = attivo;
             Voce v = new Voce(); v.Path = pAttivo; v.Nome = Path.GetFileNameWithoutExtension(pAttivo);
@@ -273,12 +276,12 @@ $resolver = [System.ResolveEventHandler]{
 [System.AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
 Add-Type -TypeDefinition $src -ReferencedAssemblies @($dll) -Language CSharp
 
-$esito = [DxfDump]::Run()
+$esito = [DxfDump]::Run([bool]$PerDistinta)
 $righe = $esito -split "`r?`n" | Where-Object { $_.Trim() -ne '' }
 
 if ($righe[0].StartsWith('FATALE|')) {
     Write-Host ($righe[0] -replace '^FATALE\|','ERRORE: ')
-    try { Read-Host "INVIO per chiudere" } catch {}
+    if (-not $PerDistinta) { try { Read-Host "INVIO per chiudere" } catch {} }
     exit 1
 }
 
@@ -481,6 +484,7 @@ $fileHtml = Join-Path $dirOut "anteprima.html"
 Write-Host ("-" * 60)
 Write-Host ("$nOk DXF esportati in " + $dirOut)
 if ($salti.Count) { Write-Host ($salti.Count.ToString() + " pezzi saltati (dettaglio nell'anteprima)") }
+if ($PerDistinta) { exit 0 }
 Write-Host "Apro l'anteprima nel browser..."
 Start-Process $fileHtml
 Write-Host ""
