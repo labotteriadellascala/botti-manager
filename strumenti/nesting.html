@@ -27,6 +27,11 @@
   th { text-align:left; font-weight:600; color:#555; border-bottom:2px solid var(--bordo); padding:6px 8px; white-space:nowrap; }
   td { border-bottom:1px solid #eee; padding:5px 8px; vertical-align:middle; }
   td.mini svg { width:90px; height:44px; display:block; }
+  .corr { display:flex; align-items:center; justify-content:center; gap:4px; margin-top:3px; }
+  .corr button { border:1px solid #c9c2b4; background:#fff; border-radius:5px; padding:0 7px; cursor:pointer; font-size:14px; line-height:20px; }
+  .corr button:hover { background:#f1ece2; }
+  .corr span { font-size:11px; color:#777; min-width:34px; text-align:center; }
+  .corr span.on { color:#b35c00; font-weight:600; }
   input[type=number], input[type=text], select { border:1px solid #bbb; border-radius:6px; padding:5px 7px; font-size:13.5px; }
   input.q { width:64px; } input.sp { width:70px; } input.mm { width:92px; }
   input.vuoto { border-color:var(--rosso); background:#fff5f5; }
@@ -1161,7 +1166,7 @@ if (typeof module !== 'undefined') module.exports = NestCore;
       const bb = NestCore.ingombro(seg);
       const info = distinta[base.toLowerCase()];
       const nomeVis = S.parti.some(p => p.nome === base) ? cartella + ' / ' + base : base;
-      S.parti.push({ id: S.prossimoId++, nome: nomeVis, ents: pr.ents, seg, w: bb.w, h: bb.h,
+      S.parti.push({ id: S.prossimoId++, nome: nomeVis, ents: pr.ents, ents0: pr.ents, corr: 0, seg, w: bb.w, h: bb.h,
         qta: info && info.q > 0 ? info.q : 1, spessore: info && info.sp ? info.sp.replace('.', ',') : '', rot: '', spec: '', incl: true });
       aggiunti++;
     }
@@ -1190,11 +1195,14 @@ if (typeof module !== 'undefined') module.exports = NestCore;
 
   function disegnaTabella() {
     if (!S.parti.length) { $('tab-parti').innerHTML = ''; return; }
-    let h = '<table><thead><tr><th></th><th></th><th>Pezzo</th><th>Q.tà</th><th>Spessore (mm)</th><th>Ingombro (mm)</th><th>Rotazione</th><th>Specchio</th></tr></thead><tbody>';
+    let h = '<table><thead><tr><th></th><th title="↺ ↻ girano il disegno di 45° (per correggere un DXF orientato male)">Disegno</th><th>Pezzo</th><th>Q.tà</th><th>Spessore (mm)</th><th>Ingombro (mm)</th><th>Rotazione</th><th>Specchio</th></tr></thead><tbody>';
     for (const p of S.parti) {
       h += '<tr data-id="' + p.id + '"' + (p.incl ? '' : ' style="opacity:.45"') + '>' +
         '<td><input type="checkbox" data-k="incl"' + (p.incl ? ' checked' : '') + ' title="Includi nel nesting"></td>' +
-        '<td class="mini">' + miniSvg(p.seg) + '</td>' +
+        '<td class="mini">' + miniSvg(p.seg) + '<div class="corr">' +
+          '<button type="button" data-ruota="45" title="Gira il disegno di 45° in senso antiorario">↺</button>' +
+          '<span' + (p.corr ? ' class="on"' : '') + ' title="Correzione applicata al disegno originale">' + (p.corr ? (p.corr > 180 ? p.corr - 360 : '+' + p.corr) + '°' : '0°') + '</span>' +
+          '<button type="button" data-ruota="-45" title="Gira il disegno di 45° in senso orario">↻</button></div></td>' +
         '<td><b>' + numero(p.id) + '</b> &nbsp;' + esc(p.nome) + '</td>' +
         '<td><input type="number" class="q" min="0" step="1" data-k="qta" value="' + p.qta + '"></td>' +
         '<td><input type="text" class="sp' + (p.spessore ? '' : ' vuoto') + '" data-k="spessore" value="' + esc(p.spessore) + '" placeholder="es. 19"></td>' +
@@ -1206,6 +1214,23 @@ if (typeof module !== 'undefined') module.exports = NestCore;
     h += '</tbody></table>';
     $('tab-parti').innerHTML = h;
   }
+
+  // correzione dell'orientamento del disegno (passi di 45°), sempre ricalcolata dall'originale:
+  // nesting, miniature e DXF delle lastre usano il disegno corretto
+  function correggiPezzo(p, delta) {
+    p.corr = ((p.corr + delta) % 360 + 360) % 360;
+    p.ents = p.corr ? p.ents0.map(e => NestCore.trasformaEnt(e, { a: p.corr, m: false }, 0, 0)) : p.ents0;
+    p.seg = NestCore.segmenta(p.ents, NestCore.TOL);
+    const bb = NestCore.ingombro(p.seg); p.w = bb.w; p.h = bb.h;
+    S.ris = null; $('s-ris').hidden = true;   // un risultato già calcolato non vale più
+    disegnaTabella(); disegnaGruppi();
+  }
+  $('tab-parti').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-ruota]'); if (!b) return;
+    const tr = b.closest('tr[data-id]'); if (!tr) return;
+    const p = S.parti.find(x => x.id === +tr.dataset.id); if (!p) return;
+    correggiPezzo(p, +b.dataset.ruota);
+  });
 
   $('tab-parti').addEventListener('change', (ev) => {
     const tr = ev.target.closest('tr[data-id]'); if (!tr) return;
