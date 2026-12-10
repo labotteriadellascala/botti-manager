@@ -53,7 +53,17 @@
   .mini-l svg { width:70px; height:34px; vertical-align:middle; }
   @media print {
     header, .no-stampa { display:none !important; }
-    body { background:#fff; } section { border:none; padding:0; } main { padding:0; }
+    body { background:#fff; margin:0; } section { border:none; padding:0; margin:0; } main { padding:0; max-width:none; }
+    * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    /* una lastra per foglio: il disegno prende lo spazio che resta, qualunque carta si scelga */
+    #msg-ris, .piccolo:has(input.rit:not(:checked)) { display:none; }
+    .pagina { height:calc(100vh - 2mm); display:flex; flex-direction:column; overflow:hidden; break-inside:avoid; }
+    .pagina ~ .pagina { break-before:page; }
+    .pagina > * { flex:0 0 auto; }
+    .pagina > .lastra { flex:1 1 0; min-height:0; margin:0; border:none; padding:0; background:#fff; display:flex; flex-direction:column; }
+    .pagina > .gruppo-tit { margin-top:0; } .pagina > .cifre { margin-bottom:2mm; }
+    .lastra > * { flex:0 0 auto; }
+    .lastra > svg { flex:1 1 0; min-height:0; height:0; }
   }
 </style>
 </head>
@@ -1963,13 +1973,16 @@ self.onmessage = async (e) => {
     return 'ritaglio_' + sp + '_' + fmt(l.rit.w, 1).replace(',', '.') + 'x' + fmt(l.rit.h, 1).replace(',', '.') + '_da-lastra' + (i + 1) + 'di' + n + '.dxf';
   }
 
-  function htmlRisultati(perFile) {
+  function htmlRisultati(perFile, testata) {
     let h = '', totLastre = 0;
+    // foglio girato come la maggior parte delle lastre, cosi' il disegno esce il piu' grande possibile
+    const tutte = S.ris.flatMap(gr => gr.ris.lastre), oriz = tutte.filter(l => l.L > l.W).length * 2 > tutte.length;
+    h += '<style>@media print { @page { size:' + (oriz ? 'landscape' : 'portrait') + '; margin:10mm; } }</style>';
     for (const gr of S.ris) {
       const r = gr.ris, n = r.lastre.length; totLastre += n;
       const areaTot = r.lastre.reduce((s, l) => s + l.areaLastra, 0), areaPz = r.lastre.reduce((s, l) => s + l.area, 0);
       const perTipo = new Map(); for (const l of r.lastre) perTipo.set(l.nome, (perTipo.get(l.nome) || 0) + 1);
-      h += '<div class="gruppo-tit">' + esc(titoloSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
+      h += '<div class="pagina">' + (testata || '') + '<div class="gruppo-tit">' + esc(titoloSp(gr.sp)) + ' — ' + n + (n === 1 ? ' lastra' : ' lastre') + ': ' + [...perTipo.entries()].map(([k, v]) => v + ' × ' + esc(k)).join(', ') + '</div>';
       if (gr.riemp) {
         const q = new Map(gr.riemp.ids.map(id => [id, 0]));
         for (const l of r.lastre) for (const pz of l.pezzi) if (pz.riemp) q.set(pz.id, q.get(pz.id) + 1);
@@ -1983,7 +1996,9 @@ self.onmessage = async (e) => {
         const c = new Map(); for (const x of r.nonPiazzati) c.set(x, (c.get(x) || 0) + 1);
         h += '<div class="errore"><b>Pezzi rimasti fuori</b> (non entrano nelle lastre indicate, o le lastre disponibili sono finite): ' + [...c.entries()].map(([a, b]) => esc(a) + ' ×' + b).join(' · ') + '</div>';
       }
+      testata = '';
       r.lastre.forEach((l, i) => {
+        if (i) h += '</div><div class="pagina">';
         const lib = l.libero, avanzo = lib ? Math.min(lib.w, lib.h) : 0;
         const ri = l.rit, dati = ri ? ' — ' + fmt(ri.area / 1e6, 2) + ' m², ingombro ' + fmt(ri.w, 1) + ' × ' + fmt(ri.h, 1) + ' mm' + (ri.gradini > 1 ? ', ' + ri.gradini + ' gradini' : ', linea dritta') : '';
         const gi_ = S.ris.indexOf(gr), modo = l.modoRit || 'gradini';
@@ -1998,6 +2013,7 @@ self.onmessage = async (e) => {
           svgLastra(l, gr) + '<div class="piccolo" style="margin-top:6px">' + riepilogoPezzi(l) +
           (perFile ? '' : '<br>File: <b>' + esc(nomeFile(gr, i, n, l)) + '</b>') + '</div></div>';
       });
+      h += '</div>';
     }
     return { html: h, totLastre };
   }
@@ -2038,9 +2054,9 @@ self.onmessage = async (e) => {
       if (l.rit) out.push({ nome: nomeRitaglio(gr, i, arr.length, l), testo: NestCore.dxfRitaglio(l.rit) });
     });
     const nRit = out.filter(f => f.nome.startsWith('ritaglio_')).length;
-    const rp = htmlRisultati(true);
+    const rp = htmlRisultati(true, '<h1 style="font-size:20px;margin:0 0 8px">Riepilogo nesting · ' + new Date().toLocaleString('it-IT') + '</h1>');
     const css = document.querySelector('style').textContent;
-    out.push({ nome: 'nesting_riepilogo.html', testo: '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Riepilogo nesting</title><style>' + css + '</style></head><body><main><h1 style="font-size:20px">Riepilogo nesting · ' + new Date().toLocaleString('it-IT') + '</h1>' + rp.html + '</main></body></html>' });
+    out.push({ nome: 'nesting_riepilogo.html', testo: '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Riepilogo nesting</title><style>' + css + '</style></head><body><main>' + rp.html + '</main></body></html>' });
     const h = S.cartelle.length ? S.cartelle[0].handle : null;
     if (h) {
       try {
