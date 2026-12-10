@@ -569,7 +569,7 @@ table.tmb-sht .ot{color:#444}
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Distinta SolidWorks con i DXF: il pulsante «Distinta SolidWorks» esporta anche i DXF dei pezzi piatti e li mette negli appunti; «Importa da SolidWorks» li associa da soli ai semilavorati (anteprima: nuovo / sostituisce / uguale).">v3.62 — 10/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Distinta base: su ogni componente semilavorato c'è il 📐 per vedere, caricare o sostituire il suo DXF senza uscire dalla distinta.">v3.63 — 10/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1357,7 +1357,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.62';
+window.APP_VERSION = '3.63';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -6892,6 +6892,15 @@ function _dxfAssegna(m, rif){
 
 // pulsante sulla riga del materiale (solo semilavorati, o materiali che hanno già un DXF)
 function _dxfBottoneRiga(m){
+  return `<span data-dxf-nome="${_esc(m.nome||'')}" style="display:inline-flex">${_dxfBottone(m)}</span>`;
+}
+// dopo un caricamento/rimozione aggiorna i 📐 di quel materiale ovunque siano (Materiali, distinta aperta…)
+function _dxfAggiornaBottoni(nome){
+  const m = (DB.get('materiali')||[]).find(x=>x.nome===nome);
+  document.querySelectorAll('[data-dxf-nome]').forEach(el=>{ if(el.dataset.dxfNome===nome) el.innerHTML = m ? _dxfBottone(m) : ''; });
+  if(typeof _refreshRigaGiacenza==='function') _refreshRigaGiacenza(nome);
+}
+function _dxfBottone(m){
   const isSL = m.tipo && m.tipo.semilavorato;
   if(!isSL && !(m.dxf && m.dxf.path)) return '';
   const nomeEsc = (m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
@@ -6914,11 +6923,15 @@ window.dxfScheda = function(nome){
     <label style="font-size:12px;color:var(--ink2)">${ha?'Sostituisci con':'Carica'} un file .dxf</label>
     <input type="file" id="dxf-input" accept=".dxf" style="font-size:13px;display:block;margin-top:4px">
     <div id="dxf-stato" style="font-size:12px;color:var(--accent);margin-top:8px;font-family:var(--mono)"></div>`;
-  const bott = [{label:'Chiudi', action:'closeModal()'}];
+  const bott = [{label:'Chiudi', action:'_dxfChiudi()'}];
   if(ha) bott.push({label:'Togli DXF', action:`dxfTogli('${(m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')`});
   bott.push({label:'⬆ Carica', action:`dxfCaricaSingolo('${(m.nome||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')`, primary:true});
-  showModal('📐 DXF — '+_esc(m.nome), html, bott);
+  _dxfChiudi();
+  const el = document.createElement('div'); el.id = 'dxf-sopra';
+  el.innerHTML = `<div class="modal-overlay" style="z-index:110"><div class="modal"><div class="modal-title">📐 DXF — ${_esc(m.nome)}</div><div>${html}</div><div class="modal-footer">${bott.map(b=>`<button class="btn ${b.primary?'btn-primary':''}" onclick="${b.action}">${b.label}</button>`).join('')}</div></div></div>`;
+  document.body.appendChild(el);
 };
+window._dxfChiudi = function(){ const el = document.getElementById('dxf-sopra'); if(el) el.remove(); };
 
 window.dxfCaricaSingolo = async function(nome){
   const inp = document.getElementById('dxf-input'), st = document.getElementById('dxf-stato');
@@ -6931,8 +6944,8 @@ window.dxfCaricaSingolo = async function(nome){
     if(!m){ if(st) st.textContent='Materiale non trovato.'; return; }
     _dxfAssegna(m, rif);
     DB.set('materiali', mat);
-    closeModal();
-    if(typeof _refreshRigaGiacenza==='function') _refreshRigaGiacenza(nome);
+    _dxfChiudi();
+    _dxfAggiornaBottoni(nome);
   }catch(e){ if(st) st.textContent='⚠ '+((e&&e.message)||e); }
 };
 
@@ -6944,8 +6957,8 @@ window.dxfTogli = function(nome){
   if(m.dxf) m.dxfPrec = m.dxf;
   delete m.dxf;
   DB.set('materiali', mat);
-  closeModal();
-  if(typeof _refreshRigaGiacenza==='function') _refreshRigaGiacenza(nome);
+  _dxfChiudi();
+  _dxfAggiornaBottoni(nome);
 };
 
 // Caricamento di una cartella intera: ogni file si abbina al semilavorato con lo stesso nome
@@ -7938,6 +7951,7 @@ function showModalDistinta(id) {
 
 function buildCompRow(prodId, i, c, mat) {
   const opts = mat.map(m=>`<option value="${m.nome}" ${c.nome===m.nome?'selected':''}>${m.nome}</option>`).join('');
+  const mc = mat.find(m=>m.nome===c.nome);
   const umVal = c.um || (mat.find(m=>m.nome===c.nome)||{}).um || 'pz';
   return `<div class="distinta-row" id="dc-${i}">
     <select style="flex:1" onchange="updateComp('${prodId}',${i},'nome',this.value);autoFillUm('${prodId}',${i},this.value)">
@@ -7946,6 +7960,7 @@ function buildCompRow(prodId, i, c, mat) {
     </select>
     <input type="number" class="qty-input" value="${c.qty||1}" min="1" step="1" onchange="updateComp('${prodId}',${i},'qty',this.value)">
     <input type="text" class="um-input" id="dc-um-${i}" value="${umVal}" placeholder="um" onchange="updateComp('${prodId}',${i},'um',this.value)">
+    <span id="dc-dxf-${i}" style="width:34px;flex:none;display:inline-flex;justify-content:center">${mc?_dxfBottoneRiga(mc):''}</span>
     <button class="btn btn-sm btn-danger" onclick="removeComp('${prodId}',${i})">×</button>
   </div>`;
 }
@@ -7999,6 +8014,8 @@ function autoFillUm(prodId, i, nomeMateria) {
     if(umEl) umEl.value = m.um;
     updateComp(prodId, i, 'um', m.um);
   }
+  const dxfEl = document.getElementById(`dc-dxf-${i}`);
+  if(dxfEl) dxfEl.innerHTML = m ? _dxfBottoneRiga(m) : '';
   updateComp(prodId, i, 'nome', nomeMateria);
 }
 
