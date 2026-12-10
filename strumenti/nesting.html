@@ -1705,7 +1705,8 @@ self.onmessage = async (e) => {
           } else { if (d.tipo === 'fine') st[i].r = d.r; finito(i); }
         };
         w.onerror = (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); finito(i); };
-        w.postMessage({ tipo: 'via', cfg, tipi });
+        // squadra mista: una copia su 4 fa tentativi a caso (su alcuni lavori trova cose che la ricerca migliorativa non vede)
+        w.postMessage({ tipo: 'via', cfg: Object.assign({}, cfg, { ricerca: i % 4 === 1 ? 'caso' : 'locale' }), tipi });
       });
     });
   }
