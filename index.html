@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro Finanziario: pulsante «Abbina Amazon» — carica il report ordini di Amazon Business e la descrizione delle righe Amazon diventa il nome del prodotto (la causale della banca va nelle Note).">v3.66 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: incassi collegati agli ordini (🔗 Abbina ordini e 🔗 sulla riga), avanti e indietro tra riga e ordine. Fatture: numerazione unica con Aruba (chiede l'ultimo numero emesso su Aruba), controllo codice fiscale e P.IVA, «Già fatta su Aruba», «non caricata»">v3.67 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.66';
+window.APP_VERSION = '3.67';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2007,11 +2007,11 @@ window.stampaEtichette = function(){
   if(w){ try { w.document.open(); w.document.write(html); w.document.close(); w.print(); } catch(e){} }
 };
 
-// ═══════════ FATTURAZIONE ELETTRONICA (FatturaPA, serie /BM) ═══════════
-// Numerazione: unica fonte di verità = tabella Supabase botti_fatture.
-// Serie /BM separata da Aruba (FPR/26): mai creare fatture /BM a mano su Aruba.
-// ⚠ PRIMA dell'invio reale allo SDI serve l'ok del commercialista su:
-//   serie /BM separata · acconti come TD01 · scorporo 22% da prezzi lordi.
+// ═══════════ FATTURAZIONE ELETTRONICA (FatturaPA, numerazione unica Aruba) ═══════════
+// v3.67: il commercialista ha BOCCIATO la serie separata /BM. Il numero è quello della serie di
+// Aruba: il gestionale chiede l'ultimo numero emesso su Aruba, propone il successivo, genera l'XML
+// e Andrea lo carica su Aruba (che lo invia allo SDI). botti_fatture registra cosa è stato generato.
+// Chiarito: TD01 sempre, anche per gli acconti. Da confermare col commercialista: scorporo 22% dal lordo.
 var FATT_CONFIG = {
   paese:'IT', partitaIva:'04775640230', codiceFiscale:'CNVNDR93B09L781Q',
   denominazione:'',                       // ditta individuale: nome+cognome
@@ -2023,7 +2023,6 @@ var FATT_CONFIG = {
   contatti:{ email:'info@steelhead.it' },
   aliquotaIvaDefault:22,
   limiteContanti:5000,                    // soglia legale pagamenti in contanti
-  serie:'BM',
 };
 
 function xmlEscape(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
@@ -2035,6 +2034,58 @@ function fattSanifica(s){
     .replace(/[^\x20-\x7E\u00A1-\u00FF]/g,'?').trim();
 }
 function fattNum2(n){ return (Math.round(Number(n)*100)/100).toFixed(2); }
+
+// Controllo del CODICE FISCALE (persona fisica, anche omocodico): il 16° carattere è di controllo.
+// Scopre quasi tutti gli errori di battitura PRIMA che lo SDI scarti la fattura.
+function fattCfValido(cf){
+  cf = String(cf||'').toUpperCase().replace(/\s/g,'');
+  if(!/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(cf)) return false;
+  const D = {0:1,1:0,2:5,3:7,4:9,5:13,6:15,7:17,8:19,9:21,A:1,B:0,C:5,D:7,E:9,F:13,G:15,H:17,I:19,J:21,K:2,L:4,M:18,N:20,O:11,P:3,Q:6,R:8,S:12,T:14,U:16,V:10,W:22,X:25,Y:24,Z:23};
+  let s = 0;
+  for(let i=0;i<15;i++){ const c=cf[i]; s += (i%2===0) ? D[c] : (/[0-9]/.test(c) ? +c : c.charCodeAt(0)-65); }
+  return String.fromCharCode(65 + s%26) === cf[15];
+}
+// Controllo della PARTITA IVA italiana (11 cifre, l'ultima è di controllo).
+function fattPivaValida(p){
+  p = String(p||'').replace(/\s/g,'');
+  if(!/^\d{11}$/.test(p) || /^0{11}$/.test(p)) return false;
+  let s = 0;
+  for(let i=0;i<10;i++){ let d=+p[i]; if(i%2===1){ d*=2; if(d>9) d-=9; } s+=d; }
+  return (10 - s%10)%10 === +p[10];
+}
+
+// ── Numerazione UNICA con Aruba (v3.67) ──
+// Il commercialista ha bocciato la serie separata /BM: il numero è quello della serie di Aruba.
+// Prima di generare chiedo l'ultimo numero emesso su Aruba (com'è scritto, es. "12/FPR") e propongo
+// il successivo. Nel numero c'è un solo progressivo; se ci sono più gruppi di cifre, scarto l'anno.
+function _fattGruppoProgressivo(s, anno){
+  const gruppi = [...String(s||'').matchAll(/\d+/g)];
+  if(!gruppi.length) return null;
+  if(gruppi.length===1) return gruppi[0];
+  const yy = String(anno).slice(2), yyyy = String(anno);
+  return gruppi.find(g=>g[0]!==yy && g[0]!==yyyy) || gruppi[0];
+}
+function fattProgressivo(s, anno){ const g=_fattGruppoProgressivo(s, anno); return g ? parseInt(g[0],10) : 0; }
+function fattNumeroSuccessivo(ultimo, anno){
+  const s = String(ultimo||'').trim(); const g = _fattGruppoProgressivo(s, anno);
+  if(!g) return null;
+  const n = parseInt(g[0],10)+1;
+  return { numero:n, numeroDoc: s.slice(0,g.index) + String(n).padStart(g[0].length,'0') + s.slice(g.index+g[0].length) };
+}
+// L'ultimo numero che il gestionale conosce: fatture generate qui, pagamenti segnati "già fatta su Aruba",
+// ultimo numero confermato su questo dispositivo. È solo una PROPOSTA: decide quello che c'è su Aruba.
+async function fattUltimoNoto(anno){
+  const cand = [];
+  try{
+    const { data } = await sb.from('botti_fatture').select('numero_completo,stato').eq('anno',anno).order('created_at',{ascending:false}).limit(50);
+    (data||[]).forEach(f=>{ if(f.stato!=='annullata' && f.numero_completo && !/\/BM$/i.test(f.numero_completo)) cand.push(f.numero_completo); });
+  }catch(e){}
+  (DB.get('ordini')||[]).forEach(o=>(o.fattureAruba||[]).forEach(f=>{ if(String(f.il||'').slice(0,4)===String(anno)) cand.push(f.numero); }));
+  try{ const l=localStorage.getItem('botti_fatt_ultimo_'+anno); if(l) cand.push(l); }catch(e){}
+  let best='', bn=0;
+  cand.forEach(c=>{ const n=fattProgressivo(c, anno); if(n>bn){ bn=n; best=String(c); } });
+  return best;
+}
 
 // Cliente dall'ordine: indirizzo di FATTURAZIONE se separato, altrimenti spedizione
 function fattClienteDaOrdine(o){
@@ -2118,9 +2169,10 @@ function generaXmlFattura(dati, numerazione){
   if(!cli.indirizzo || !cli.cap || !cli.comune) throw new Error('Anagrafica cliente incompleta (indirizzo/CAP/comune).');
   const sc = fattScorporo(dati.lordo, C.aliquotaIvaDefault);
   if(sc.totale<=0) throw new Error('Totale documento non positivo.');
-  const numeroDoc = numerazione.numero+'/'+C.serie;
+  const numeroDoc = String(numerazione.numeroDoc||'').trim();
+  if(!numeroDoc) throw new Error('Numero fattura mancante.');
   const dataDoc = new Date().toISOString().slice(0,10);
-  const progressivo = String(numerazione.anno).slice(2)+String(numerazione.numero).padStart(5,'0');
+  const progressivo = 'A'+String(numerazione.anno).slice(2)+String(numerazione.numero).padStart(5,'0');
   const desc = fattSanifica(dati.descrizione)||'Acconto/saldo ordine';
   const xml = '<?xml version="1.0" encoding="UTF-8"?>\n'+
   '<p:FatturaElettronica versione="'+C.formatoTrasmissione+'" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'+
@@ -2153,8 +2205,11 @@ function generaXmlFattura(dati, numerazione){
   return { xml, numeroDoc, dataDoc, imponibile:sc.imponibile, imposta:sc.imposta, totale:sc.totale };
 }
 
-function fattScaricaXml(xml, numero){
-  const nomeFile = 'IT'+FATT_CONFIG.partitaIva+'_B'+Number(numero).toString(36).toUpperCase().padStart(4,'0')+'.xml';
+function fattScaricaXml(xml, numero, anno){
+  // nome file SDI: IT + P.IVA + "_" + 5 caratteri alfanumerici, unico anche tra anni diversi
+  const prog = anno ? (Number(String(anno).slice(2))*10000+Number(numero)).toString(36).toUpperCase().padStart(5,'0')
+                    : 'B'+Number(numero).toString(36).toUpperCase().padStart(4,'0');
+  const nomeFile = 'IT'+FATT_CONFIG.partitaIva+'_'+prog+'.xml';
   const blob = new Blob([xml],{type:'application/xml'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=nomeFile;
   document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},400);
@@ -2167,90 +2222,176 @@ window.renderFattCard = async function(oid){
   let fatture=[];
   try{ fatture = await fattPerOrdine(oid); }
   catch(e){ body.innerHTML='<span style="color:var(--red)">Errore nel leggere le fatture: '+_esc((e&&e.message)||e)+'</span>'; return; }
-  const chiaviFatturate = new Set(fatture.map(f=>f.pagamento_key).filter(Boolean));
-  const totFatturato = fatture.reduce((s,f)=>s+(Number(f.totale)||0),0);
+  const valide = fatture.filter(f=>f.stato!=='annullata');
+  const aruba = o.fattureAruba||[];
+  const chiaviFatturate = new Set(valide.map(f=>f.pagamento_key).filter(Boolean));
+  const arubaPerChiave = new Map(aruba.map(f=>[f.key,f]));
+  const totFatturato = valide.reduce((s,f)=>s+(Number(f.totale)||0),0) + aruba.reduce((s,f)=>s+(Number(f.importo)||0),0);
   const pag = o.pagamenti||[];
-  const righeFat = fatture.length ? fatture.map(f=>`<div style="display:flex;gap:10px;align-items:center;padding:3px 0;border-bottom:1px dashed var(--border)">
-      <b style="font-family:var(--mono)">${_esc(f.numero_completo||f.numero+'/BM')}</b>
+  const righeFat = fatture.length ? fatture.map(f=>{
+    const ann = f.stato==='annullata';
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0;border-bottom:1px dashed var(--border)${ann?';opacity:.55':''}">
+      <b style="font-family:var(--mono)${ann?';text-decoration:line-through':''}">${_esc(f.numero_completo||f.numero+'/BM')}</b>
       <span style="font-size:11px;color:var(--ink3)">${_esc(f.data||'')}</span>
       <span style="font-family:var(--mono)">${fmt(f.totale)} €</span>
-      <span style="font-size:10px;color:var(--ink3)">${_esc(f.stato||'')}</span>
-      <button class="btn btn-sm" style="margin-left:auto" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))} , ${Number(f.numero)||0})'>↓ riscarica XML</button>
-    </div>`).join('') : '<div style="color:var(--ink3)">Nessuna fattura emessa per questo ordine.</div>';
+      <span style="font-size:10px;color:var(--ink3)">${ann?'non caricata su Aruba':_esc(f.stato||'')}</span>
+      <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${ann?'':`<button class="btn btn-sm" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))}, ${Number(f.numero)||0}, ${Number(f.anno)||0})'>↓ riscarica XML</button>`}${f.stato==='generata'?`<button class="btn btn-sm btn-ghost" title="Solo se NON hai caricato questo XML su Aruba: la fattura viene segnata come non usata e il numero torna libero" onclick="fattAnnullaGenerata('${oid}','${_esc(String(f.id))}')">✕ non caricata</button>`:''}</span>
+    </div>`;
+  }).join('') : '<div style="color:var(--ink3)">Nessuna fattura generata dal gestionale per questo ordine.</div>';
   const righePag = pag.map((p,idx)=>{
     const key = oid+'#p'+idx;
-    const fatta = chiaviFatturate.has(key);
-    return `<div style="display:flex;gap:8px;align-items:center;padding:3px 0">
+    const ar = arubaPerChiave.get(key);
+    const azioni = chiaviFatturate.has(key) ? '<span class="badge badge-green" style="font-size:10px">✓ fatturata</span>'
+      : ar ? `<span class="badge badge-green" style="font-size:10px" title="Fattura fatta a mano su Aruba">✓ Aruba n. ${_esc(ar.numero)}</span><button class="btn btn-sm btn-ghost" style="font-size:10px;padding:0 6px" title="Togli il segno «già fatta su Aruba»" onclick="fattSegnaAruba('${oid}',${idx},true)">✕</button>`
+      : `<button class="btn btn-sm btn-primary" onclick="fattPagamento('${oid}',${idx})">Fattura questo pagamento</button><button class="btn btn-sm" style="font-size:11px" title="Hai già fatto la fattura a mano su Aruba: la segno, così il gestionale non la rifà" onclick="fattSegnaAruba('${oid}',${idx})">Già fatta su Aruba</button>`;
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--border)">
       <span style="font-family:var(--mono)">${fmt(p.importo||0)} €</span>
       <span style="font-size:11px;color:var(--ink3)">${_esc(p.data||'—')} · ${_esc(p.metodo||'metodo?')}</span>
-      <span style="font-size:11px;color:var(--ink2);flex:1">${_esc(p.nota||'')}</span>
-      ${fatta?'<span class="badge badge-green" style="font-size:10px">✓ fatturata</span>'
-             :`<button class="btn btn-sm btn-primary" onclick="fattPagamento('${oid}',${idx})">Fattura questo pagamento</button>`}
+      <span style="font-size:11px;color:var(--ink2);flex:1;min-width:70px">${_esc(p.nota||'')}${p.finId?' 🏦':''}</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${azioni}</span>
     </div>`;
   }).join('') || '<div style="color:var(--ink3)">Nessun pagamento registrato.</div>';
   body.innerHTML = `
-    <div class="alert alert-amber" style="display:block;padding:6px 10px;margin-bottom:10px;font-size:11.5px">⚠ Prima dell'invio reale allo SDI: ok del commercialista su serie /BM, acconti TD01, scorporo 22%. Genera e valida su Aruba senza inviare.</div>
-    <div style="font-size:11px;font-family:var(--mono);color:var(--ink3);margin-bottom:6px">FATTURE EMESSE (${fatture.length}) · totale fatturato ${fmt(totFatturato)} € su ordine ${fmt(o.prezzoTotale||0)} €</div>
+    <div class="alert alert-amber" style="display:block;padding:6px 10px;margin-bottom:10px;font-size:11.5px;line-height:1.45">Numerazione <b>unica con Aruba</b>: ti chiedo l'ultimo numero emesso su Aruba, preparo l'XML col numero successivo e tu lo carichi su Aruba (carica fattura). La prima volta caricala <b>senza inviarla</b> e controlla numero, importi e IVA.</div>
+    <div style="font-size:11px;font-family:var(--mono);color:var(--ink3);margin-bottom:6px">FATTURE DAL GESTIONALE (${valide.length}) · totale fatturato ${fmt(totFatturato)} € su ordine ${fmt(o.prezzoTotale||0)} €</div>
     ${righeFat}
     <div style="font-size:11px;font-family:var(--mono);color:var(--ink3);margin:10px 0 4px">PAGAMENTI SALVATI</div>
-    <div style="font-size:11px;color:var(--ink3);margin-bottom:4px">Nota: pagamenti già fatturati su Aruba (serie FPR) — scrivi "GIÀ FATTURATO Aruba FPR n. …" nella nota e NON premere il bottone.</div>
     ${righePag}
     <button class="btn btn-sm mt-8" onclick="fattImportoLibero('${oid}')">Fattura importo libero…</button>`;
+};
+
+// Segna (o toglie il segno) "fattura già fatta a mano su Aruba" per un pagamento salvato.
+// Va in o.fattureAruba (fuori dai pagamenti): il salvataggio del form non lo tocca.
+window.fattSegnaAruba = async function(oid, idx, togli){
+  const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
+  const p=(o.pagamenti||[])[idx]; if(!p){ alert('Pagamento non trovato: salva prima l\'ordine.'); return; }
+  const key = oid+'#p'+idx;
+  let numero = '';
+  if(togli){ if(!confirm('Togliere il segno «già fatta su Aruba» da questo pagamento?')) return; }
+  else{
+    numero = (prompt('Numero della fattura già emessa su Aruba per questo pagamento di '+fmt(p.importo||0)+' € (scrivilo com\'è su Aruba):','')||'').trim();
+    if(!numero) return;
+  }
+  const r = await aggiornaOrdineMirato(oid, x=>{
+    const l = (x.fattureAruba||[]).filter(f=>f.key!==key);
+    if(!togli) l.push({ key, numero, importo:Number(p.importo)||0, il:new Date().toISOString().slice(0,10) });
+    x.fattureAruba = l;
+    return {};
+  });
+  if(r.errore){ alert('Non riesco a salvare: '+r.errore); return; }
+  renderFattCard(oid);
+};
+
+// Fattura generata ma MAI caricata su Aruba: la segno "annullata" (non la cancello), il numero torna libero.
+window.fattAnnullaGenerata = async function(oid, fid){
+  if(!confirm('Confermi che questo XML NON è stato caricato né inviato su Aruba?\n\nLa fattura viene segnata come «non caricata» e il suo numero torna libero per la prossima.')) return;
+  try{
+    const { data, error } = await sb.from('botti_fatture').update({ stato:'annullata' }).eq('id', fid).eq('stato','generata').select('id');
+    if(error) throw error;
+    if(!data || !data.length){ alert('Non aggiornata: forse il suo stato era già cambiato. Ricarico.'); }
+  }catch(e){ alert('Non riesco a segnarla: '+((e&&e.message)||e)); }
+  renderFattCard(oid);
 };
 
 // Controlli comuni prima dell'anteprima. Ritorna {errore} oppure i dati pronti.
 function fattControlla(o, fatture, lordo, metodo, pagamentoKey){
   const cli = fattClienteDaOrdine(o);
+  const valide = (fatture||[]).filter(f=>f.stato!=='annullata');
+  const aruba = o.fattureAruba||[];
   if(!(lordo>0)) return {errore:'Importo non valido.'};
   if(!cli.codiceFiscale && !cli.partitaIva) return {errore:'Manca il Codice Fiscale / P.IVA del cliente: compilalo nel form e salva l\'ordine.'};
+  if(cli.codiceFiscale && !fattCfValido(cli.codiceFiscale)) return {errore:'Il codice fiscale del cliente «'+cli.codiceFiscale+'» non è valido: quasi certamente c\'è un errore di battitura, e lo SDI scarterebbe la fattura.\n\nCorreggilo nell\'ordine e salva.'};
+  if(cli.partitaIva && !fattPivaValida(cli.partitaIva)) return {errore:'La partita IVA del cliente «'+cli.partitaIva+'» non è valida (la cifra di controllo non torna): correggila nell\'ordine e salva.'};
   if(!cli.indirizzo||!cli.cap||!cli.comune) return {errore:'Indirizzo di fatturazione incompleto (via/CAP/città): compila e salva l\'ordine.'};
   if(!cli.provincia) return {errore:'Manca la PROVINCIA nell\'indirizzo (campo nuovo): compila e salva l\'ordine.'};
   const mp = FATT_MP[metodo]||null;
   if(!mp) return {errore:'Il pagamento non ha un metodo (CONTANTI/POS/BONIFICO): impostalo nella riga e salva.'};
   if(metodo==='CONTANTI' && lordo>FATT_CONFIG.limiteContanti) return {errore:'Contanti oltre il limite di legge ('+FATT_CONFIG.limiteContanti+' €): non fatturabile come MP01.'};
-  if(pagamentoKey && fatture.some(f=>f.pagamento_key===pagamentoKey)) return {errore:'Questo pagamento risulta già fatturato ('+(fatture.find(f=>f.pagamento_key===pagamentoKey).numero_completo||'')+').'};
-  const giaFatturato = fatture.reduce((s,f)=>s+(Number(f.totale)||0),0);
+  if(pagamentoKey && valide.some(f=>f.pagamento_key===pagamentoKey)) return {errore:'Questo pagamento risulta già fatturato ('+(valide.find(f=>f.pagamento_key===pagamentoKey).numero_completo||'')+').'};
+  if(pagamentoKey && aruba.some(f=>f.key===pagamentoKey)) return {errore:'Questo pagamento risulta già fatturato a mano su Aruba (n. '+aruba.find(f=>f.key===pagamentoKey).numero+').'};
+  const giaFatturato = valide.reduce((s,f)=>s+(Number(f.totale)||0),0) + aruba.reduce((s,f)=>s+(Number(f.importo)||0),0);
   const prezzo = Number(o.prezzoTotale)||0;
   if(prezzo>0 && giaFatturato+lordo > prezzo+0.005) return {errore:'Superi il prezzo ordine: già fatturati '+fmt(giaFatturato)+' € su '+fmt(prezzo)+' €. Fatturare altri '+fmt(lordo)+' € significherebbe fatturare due volte la stessa sostanza.'};
   return { cli, mp };
 }
 
-let _fattPend = null;   // dati in attesa di conferma dall'anteprima
+let _fattPend = null;   // dati in attesa di conferma (numero → anteprima → conferma)
 async function _fattAnteprima(oid, lordo, metodo, descrizione, pagamentoKey){
   const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
   let fatture=[]; try{ fatture=await fattPerOrdine(oid); }catch(e){ alert('Errore lettura fatture: '+((e&&e.message)||e)); return; }
   const chk = fattControlla(o, fatture, lordo, metodo, pagamentoKey);
   if(chk.errore){ alert(chk.errore); return; }
   const anno = new Date().getFullYear();
-  let numero; try{ numero = await fattProssimoNumero(anno); }catch(e){ alert('Errore numerazione: '+((e&&e.message)||e)); return; }
-  const gen = generaXmlFattura({ cliente:chk.cli, lordo, mp:chk.mp, descrizione }, {anno, numero});
-  _fattPend = { oid, anno, numero, gen, metodo, pagamentoKey, descrizione, cliente:chk.cli };
-  showModal('Anteprima fattura '+gen.numeroDoc, `
+  let ultimo = ''; try{ ultimo = await fattUltimoNoto(anno); }catch(e){}
+  _fattPend = { oid, anno, lordo, metodo, pagamentoKey, descrizione, cliente:chk.cli, mp:chk.mp };
+  showModal('Numero della fattura', `
+    <div style="font-size:13px;line-height:1.55">
+      <div>Apri <b>Aruba</b> e guarda il numero dell'<b>ultima fattura emessa</b>. Scrivilo qui esattamente com'è scritto su Aruba:</div>
+      <input id="fatt-ultimo" value="${_esc(ultimo)}" placeholder="es. 12/FPR" oninput="fattAggiornaProssimo()" style="width:100%;margin-top:6px;font-family:var(--mono)">
+      ${ultimo?'<div style="font-size:11px;color:var(--amber);margin-top:3px">È l\'ultimo numero che conosce il gestionale: se nel frattempo hai fatto fatture a mano su Aruba, correggilo.</div>':''}
+      <div style="margin-top:12px">Numero di <b>questa</b> fattura:</div>
+      <input id="fatt-prossimo" style="width:100%;margin-top:4px;font-family:var(--mono);font-weight:600">
+      <div style="font-size:11px;color:var(--ink3);margin-top:3px">Lo calcolo io (ultimo + 1). Se il formato non torna, correggilo a mano.</div>
+    </div>`, [
+    {label:'Annulla', action:'closeModal();'},
+    {label:'Avanti →', action:'fattDopoNumero()', primary:true},
+  ]);
+  fattAggiornaProssimo();
+}
+window.fattAggiornaProssimo = function(){
+  const u=document.getElementById('fatt-ultimo'), p=document.getElementById('fatt-prossimo');
+  if(!u||!p||!_fattPend) return;
+  const n = fattNumeroSuccessivo(u.value, _fattPend.anno);
+  p.value = n ? n.numeroDoc : '';
+};
+window.fattDopoNumero = async function(){
+  const P=_fattPend; if(!P) return;
+  const ultimo=((document.getElementById('fatt-ultimo')||{}).value||'').trim();
+  const numeroDoc=((document.getElementById('fatt-prossimo')||{}).value||'').trim();
+  if(!ultimo){ alert('Scrivi il numero dell\'ultima fattura emessa su Aruba (guardalo su Aruba).'); return; }
+  const numero = fattProgressivo(numeroDoc, P.anno), nUlt = fattProgressivo(ultimo, P.anno);
+  if(!numeroDoc || !numero){ alert('Il numero di questa fattura non è valido.'); return; }
+  if(numeroDoc.length>20){ alert('Numero troppo lungo: al massimo 20 caratteri.'); return; }
+  if(nUlt && numero!==nUlt+1 && !confirm('Il numero '+numeroDoc+' non è il successivo di '+ultimo+'.\nLa numerazione non deve avere buchi né doppioni.\n\nContinuare lo stesso?')) return;
+  try{
+    const { data, error } = await sb.from('botti_fatture').select('id,stato').eq('anno',P.anno).eq('numero_completo',numeroDoc);
+    if(error) throw error;
+    if((data||[]).some(f=>f.stato!=='annullata')){ alert('Il numero '+numeroDoc+' è già usato da una fattura generata dal gestionale.\nRicontrolla su Aruba l\'ultimo numero emesso.'); return; }
+  }catch(e){ alert('Errore nel controllo del numero: '+((e&&e.message)||e)); return; }
+  let gen;
+  try{ gen = generaXmlFattura({ cliente:P.cliente, lordo:P.lordo, mp:P.mp, descrizione:P.descrizione }, {anno:P.anno, numero, numeroDoc}); }
+  catch(e){ alert(e.message); return; }
+  P.numero=numero; P.numeroDoc=numeroDoc; P.gen=gen;
+  showModal('Anteprima fattura '+_esc(numeroDoc), `
     <div style="font-size:13px;line-height:1.7">
-      <div><b>Numero:</b> <span style="font-family:var(--mono)">${gen.numeroDoc}/${anno}</span> · <b>Data:</b> ${gen.dataDoc} · TD01</div>
-      <div><b>Cliente:</b> ${_esc(chk.cli.denominazione)} — ${_esc(chk.cli.codiceFiscale||chk.cli.partitaIva)}</div>
-      <div><b>Descrizione:</b> ${_esc(fattSanifica(descrizione))}</div>
+      <div><b>Numero:</b> <span style="font-family:var(--mono)">${_esc(numeroDoc)}</span> · <b>Data:</b> ${gen.dataDoc} · TD01</div>
+      <div><b>Cliente:</b> ${_esc(P.cliente.denominazione)} — ${_esc(P.cliente.codiceFiscale||P.cliente.partitaIva)}</div>
+      <div><b>Descrizione:</b> ${_esc(fattSanifica(P.descrizione))}</div>
       <div style="font-family:var(--mono);margin-top:6px">Imponibile ${fmt(gen.imponibile)} € · IVA 22% ${fmt(gen.imposta)} € · <b>Totale ${fmt(gen.totale)} €</b></div>
-      <div style="font-size:11px;color:var(--ink3);margin-top:6px">Metodo ${_esc(metodo)} → ${_esc(FATT_MP[metodo])}. Confermando: la fattura viene REGISTRATA su Supabase e l'XML scaricato. Poi: Aruba → Carica fattura → valida SENZA inviare, finché manca l'ok del commercialista.</div>
+      <div style="font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.5">Metodo ${_esc(P.metodo)} → ${_esc(P.mp)}. Confermando, la fattura viene <b>registrata nel gestionale</b> e scarichi l'XML. Poi su Aruba: carica il file, controlla l'anteprima e inviala. Se poi NON la carichi, premi «✕ non caricata» sulla fattura, così il numero torna libero.</div>
     </div>`, [
     {label:'Annulla', action:'closeModal();'},
     {label:'✓ Conferma e scarica XML', action:'fattConferma()', primary:true},
   ]);
-}
+};
 
 window.fattConferma = async function(){
-  const p=_fattPend; if(!p) return;
+  const p=_fattPend; if(!p||!p.gen) return;
   _fattPend=null;
   try{
     const { error } = await sb.from('botti_fatture').insert({
-      anno:p.anno, numero:p.numero, numero_completo:p.gen.numeroDoc, data:p.gen.dataDoc,
+      anno:p.anno, numero:p.numero, numero_completo:p.numeroDoc, data:p.gen.dataDoc,
       tipo:p.pagamentoKey?'pagamento':'libera', tipo_documento:'TD01', metodo_pagamento:p.metodo,
       ordine_id:p.oid, cliente:p.cliente.denominazione,
       imponibile:p.gen.imponibile, imposta:p.gen.imposta, totale:p.gen.totale,
       xml:p.gen.xml, stato:'generata', pagamento_key:p.pagamentoKey||null,
     });
-    if(error) throw error;
-    fattScaricaXml(p.gen.xml, p.numero);
+    if(error){
+      if(String(error.code)==='23505') throw new Error('nel gestionale c\'è già una fattura '+p.anno+' con il progressivo '+p.numero+' (forse una vecchia prova della serie /BM). Non ho consumato nessun numero: scrivimi e la sistemiamo.');
+      throw error;
+    }
+    try{ localStorage.setItem('botti_fatt_ultimo_'+p.anno, p.numeroDoc); }catch(e){}
+    fattScaricaXml(p.gen.xml, p.numero, p.anno);
     closeModal();
     renderFattCard(p.oid);
   }catch(e){ alert('Salvataggio fattura FALLITO (nessun numero consumato se la riga non è stata scritta): '+((e&&e.message)||e)); }
@@ -2269,6 +2410,80 @@ window.fattImportoLibero = function(oid){
   const met = (prompt('Metodo (CONTANTI / POS / BONIFICO):','BONIFICO')||'').toUpperCase().trim();
   const desc = prompt('Descrizione in fattura:', 'Acconto ordine n. '+(o.num||''))||'';
   _fattAnteprima(oid, imp, met, desc, null);
+};
+
+/* ════════════════ ORDINE ↔ VERSAMENTI DEL REGISTRO (v3.67) ════════════════
+   Una riga di entrata del Registro Finanziario si collega a un ordine (m.ordineId sulla riga).
+   Sull'ordine il versamento aggancia il pagamento con lo stesso importo, oppure ne aggiunge uno,
+   con finId = id della riga: dall'ordine si torna alla riga e viceversa.
+   Le modifiche all'ordine sono MIRATE: rileggo l'ordine fresco dal cloud, cambio solo quel che serve
+   e salvo con la protezione updated_at (se intanto un altro lo ha cambiato, rileggo e riprovo).
+   I pagamenti non vengono MAI tolti né riordinati: la chiave delle fatture è "id#p<indice>". */
+function _ordDaRiga(riga){
+  const o = Object.assign({}, riga.dati || {});
+  o._id = riga.id; o.id = riga.id; o._updatedAt = riga.updated_at;
+  o.num = riga.num; o.cliente = riga.cliente; o.tel = riga.telefono; o.email = riga.email;
+  o.cf = riga.cf; o.canale = riga.canale; o.consegna = riga.consegna; o.stato = riga.stato;
+  return o;
+}
+function _ordApertoNelForm(oid){
+  try{ return _editId!=null && String(_editId)===String(oid) && document.getElementById('page-nuovo-ordine').classList.contains('active'); }
+  catch(e){ return false; }
+}
+// fn(o) modifica l'ordine e può ritornare {errore} (non salvo) o {nulla:true} (niente da salvare).
+async function aggiornaOrdineMirato(oid, fn){
+  for(let tent=0; tent<3; tent++){
+    const { data, error } = await sb.from('ordini').select('*').eq('id', oid).maybeSingle();
+    if(error) return { errore: error.message };
+    if(!data) return { errore: 'Ordine non trovato nel cloud (forse è stato eliminato).', nonTrovato: true };
+    const o = _ordDaRiga(data);
+    const esito = fn(o) || {};
+    if(esito.errore) return Object.assign({ o }, esito);
+    if(esito.nulla) return Object.assign({ ok: true, o }, esito);
+    const { data: up, error: e2 } = await sb.from('ordini').update(ordineToRiga(o)).eq('id', oid).eq('updated_at', data.updated_at).select('updated_at');
+    if(e2) return { errore: e2.message };
+    if(!up || !up.length) continue;            // cambiato proprio adesso da un altro: rileggo e riprovo
+    o._updatedAt = up[0].updated_at;
+    const lista = _cache.ordini || [];
+    const k = lista.findIndex(x => String(x.id) === String(oid));
+    if(k >= 0) lista[k] = o; else lista.push(o);
+    return Object.assign({ ok: true, o }, esito);
+  }
+  return { errore: 'L\'ordine continua a cambiare (qualcuno ci sta lavorando adesso): riprova tra poco.' };
+}
+// mov = {id, data, lordo}. opz.forza = collega anche se si supera il prezzo dell'ordine.
+window.collegaVersamentoOrdine = async function(oid, mov, opz){
+  opz = opz || {};
+  if(_ordApertoNelForm(oid)) return { errore: 'Questo ordine è aperto nel form su questo dispositivo: salvalo o chiudilo, poi collega il versamento.' };
+  const imp = Math.round(Math.abs(Number(mov.lordo) || 0) * 100) / 100;
+  return aggiornaOrdineMirato(oid, o => {
+    const pag = o.pagamenti = (o.pagamenti || []).map(p => Object.assign({}, p));
+    const gia = pag.findIndex(p => p.finId === mov.id);
+    if(gia >= 0) return { nulla: true, idx: gia };
+    const i = pag.findIndex(p => !p.finId && Math.abs((Number(p.importo) || 0) - imp) < 0.005);
+    const eur = imp.toLocaleString('it-IT', { minimumFractionDigits: 2 }) + ' €';
+    if(i >= 0){
+      pag[i].finId = mov.id;
+      if(typeof _ordLog === 'function') _ordLog(o, 'Versamento ' + eur + ' collegato al Registro Finanziario');
+      return { idx: i, agganciato: true };
+    }
+    const versato = pag.reduce((s, p) => s + (Number(p.importo) || 0), 0), prezzo = Number(o.prezzoTotale) || 0;
+    if(prezzo > 0 && versato + imp > prezzo + 0.005 && !opz.forza) return { errore: 'supera', supera: true, versato, prezzo };
+    pag.push({ data: mov.data || new Date().toISOString().slice(0, 10), importo: imp, metodo: 'BONIFICO',
+               nota: (prezzo > 0 && versato + imp >= prezzo - 0.005) ? 'Saldo' : 'Acconto', finId: mov.id });
+    if(typeof _ordLog === 'function') _ordLog(o, 'Versamento ' + eur + ' aggiunto dal Registro Finanziario');
+    return { idx: pag.length - 1, aggiunto: true };
+  });
+};
+window.scollegaVersamentoOrdine = async function(oid, movId){
+  if(_ordApertoNelForm(oid)) return { errore: 'Questo ordine è aperto nel form su questo dispositivo: salvalo o chiudilo, poi riprova.' };
+  return aggiornaOrdineMirato(oid, o => {
+    const pag = o.pagamenti = (o.pagamenti || []).map(p => Object.assign({}, p));
+    const p = pag.find(x => x.finId === movId);
+    if(!p) return { nulla: true };
+    delete p.finId;
+    return {};
+  });
 };
 
 /* ════════════════ DASHBOARD TV PRODUZIONE (#tv) ════════════════
@@ -5286,19 +5501,7 @@ function renderFormOrdineHTML(ord) {
   <div class="card">
     <div class="form-section-title">Pagamenti ricevuti</div>
     <div id="pagamenti-list">
-      ${pagamenti.map((p,i)=>`
-        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-          <input type="date" value="${p.data||''}" style="flex:1" onchange="window._pagamenti[${i}].data=this.value">
-          <input type="number" value="${p.importo||''}" placeholder="Importo €" style="width:110px;text-align:right;font-family:var(--mono)" onchange="window._pagamenti[${i}].importo=parseFloat(this.value)||0;updateSaldoDisplay()">
-          <select style="width:120px" onchange="window._pagamenti[${i}].metodo=this.value">
-            <option value="" ${!p.metodo?'selected':''}>Metodo…</option>
-            <option value="CONTANTI" ${p.metodo==='CONTANTI'?'selected':''}>CONTANTI</option>
-            <option value="POS" ${p.metodo==='POS'?'selected':''}>POS</option>
-            <option value="BONIFICO" ${p.metodo==='BONIFICO'?'selected':''}>BONIFICO</option>
-          </select>
-          <input type="text" value="${p.nota||''}" placeholder="Es. acconto, saldo…" style="flex:1" onchange="window._pagamenti[${i}].nota=this.value">
-          <button class="btn btn-sm btn-danger" onclick="rimuoviPagamento(${i})">×</button>
-        </div>`).join('')}
+      ${pagamenti.map((p,i)=>_pagRigaHtml(p,i)).join('')}
     </div>
     <button class="btn btn-sm mt-8" onclick="aggiungiPagamento()">+ Aggiungi pagamento</button>
     <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:13px">
@@ -5478,42 +5681,40 @@ function updateSaldoDisplay() {
     : `<span style="color:var(--green)">✓ Saldato</span>`;
 }
 
-function aggiungiPagamento() {
-  if(!window._pagamenti) window._pagamenti=[];
-  window._pagamenti.push({data:new Date().toISOString().slice(0,10), importo:0, nota:'Acconto', metodo:''});
-  // Re-render solo la lista pagamenti
-  const list = document.getElementById('pagamenti-list');
-  if(list) list.innerHTML = window._pagamenti.map((p,i)=>`
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-      <input type="date" value="${p.data||''}" style="flex:1" onchange="window._pagamenti[${i}].data=this.value">
+function _pagRigaHtml(p, i){
+  const sel = v => p.metodo===v ? 'selected' : '';
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+      <input type="date" value="${p.data||''}" style="flex:1;min-width:130px" onchange="window._pagamenti[${i}].data=this.value">
       <input type="number" value="${p.importo||''}" placeholder="Importo €" style="width:110px;text-align:right;font-family:var(--mono)" onchange="window._pagamenti[${i}].importo=parseFloat(this.value)||0;updateSaldoDisplay()">
       <select style="width:120px" onchange="window._pagamenti[${i}].metodo=this.value">
         <option value="" ${!p.metodo?'selected':''}>Metodo…</option>
-        <option value="CONTANTI" ${p.metodo==='CONTANTI'?'selected':''}>CONTANTI</option>
-        <option value="POS" ${p.metodo==='POS'?'selected':''}>POS</option>
-        <option value="BONIFICO" ${p.metodo==='BONIFICO'?'selected':''}>BONIFICO</option>
+        <option value="CONTANTI" ${sel('CONTANTI')}>CONTANTI</option>
+        <option value="POS" ${sel('POS')}>POS</option>
+        <option value="BONIFICO" ${sel('BONIFICO')}>BONIFICO</option>
       </select>
-      <input type="text" value="${p.nota||''}" placeholder="Es. acconto, saldo…" style="flex:1" onchange="window._pagamenti[${i}].nota=this.value">
+      <input type="text" value="${_esc(p.nota||'')}" placeholder="Es. acconto, saldo…" style="flex:1;min-width:120px" onchange="window._pagamenti[${i}].nota=this.value">
+      ${p.finId?`<button type="button" class="btn btn-sm" title="Versamento collegato a una riga del Registro Finanziario: aprila" onclick="finVaiAMovimento('${_esc(p.finId)}')">🏦 Registro</button>`:''}
       <button class="btn btn-sm btn-danger" onclick="rimuoviPagamento(${i})">×</button>
-    </div>`).join('');
+    </div>`;
+}
+function _renderPagamentiForm(){
+  const list = document.getElementById('pagamenti-list');
+  if(list) list.innerHTML = (window._pagamenti||[]).map((p,i)=>_pagRigaHtml(p,i)).join('');
   updateSaldoDisplay();
+}
+
+function aggiungiPagamento() {
+  if(!window._pagamenti) window._pagamenti=[];
+  window._pagamenti.push({data:new Date().toISOString().slice(0,10), importo:0, nota:'Acconto', metodo:''});
+  _renderPagamentiForm();
 }
 
 function rimuoviPagamento(i) {
   if(!window._pagamenti) return;
+  const p = window._pagamenti[i];
+  if(p && p.finId && !confirm('Questo pagamento è collegato a una riga del Registro Finanziario.\nSe lo togli, la riga del Registro resta collegata all\'ordine, ma qui il pagamento non comparirà più.\n\nToglierlo lo stesso?')) return;
   window._pagamenti.splice(i,1);
-  aggiungiPagamento(); // re-render via same function (empty push avoidance by popping)
-  window._pagamenti = window._pagamenti.filter((_,idx)=>idx<window._pagamenti.length);
-  // Just re-render cleanly
-  const list = document.getElementById('pagamenti-list');
-  if(list) list.innerHTML = window._pagamenti.map((p,i)=>`
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-      <input type="date" value="${p.data||''}" style="flex:1" onchange="window._pagamenti[${i}].data=this.value">
-      <input type="number" value="${p.importo||''}" placeholder="Importo €" style="width:110px;text-align:right;font-family:var(--mono)" onchange="window._pagamenti[${i}].importo=parseFloat(this.value)||0;updateSaldoDisplay()">
-      <input type="text" value="${p.nota||''}" placeholder="Es. acconto, saldo…" style="flex:1" onchange="window._pagamenti[${i}].nota=this.value">
-      <button class="btn btn-sm btn-danger" onclick="rimuoviPagamento(${i})">×</button>
-    </div>`).join('');
-  updateSaldoDisplay();
+  _renderPagamentiForm();
 }
 
 function aggiungiRiga() {
@@ -6865,7 +7066,7 @@ function showSchedaModal(id) {
     <div class="scheda-section">
       <div class="scheda-section-title">💶 Pagamenti</div>
       <div class="scheda-row"><span class="scheda-key">Prezzo totale</span><span class="scheda-val" style="font-family:var(--mono)">${fmt(o.prezzoTotale||0)} €</span></div>
-      ${pagam.map(p=>`<div class="scheda-row"><span class="scheda-key">${p.data?fmtDate(p.data):'—'}</span><span class="scheda-val" style="font-family:var(--mono)">${fmt(p.importo)} €${p.metodo?' · '+p.metodo:''}${p.nota?` <span style="font-family:var(--sans,inherit);color:var(--ink2)">· ${p.nota}</span>`:''}</span></div>`).join('')}
+      ${pagam.map(p=>`<div class="scheda-row"><span class="scheda-key">${p.data?fmtDate(p.data):'—'}</span><span class="scheda-val" style="font-family:var(--mono)">${fmt(p.importo)} €${p.metodo?' · '+p.metodo:''}${p.nota?` <span style="font-family:var(--sans,inherit);color:var(--ink2)">· ${p.nota}</span>`:''}${p.finId?` <a href="javascript:void 0" onclick="finVaiAMovimento('${_esc(p.finId)}')" title="Apri la riga collegata nel Registro Finanziario" style="font-family:var(--sans,inherit);font-size:11px">🏦 Registro</a>`:''}</span></div>`).join('')}
       <div class="scheda-row"><span class="scheda-key">Versato</span><span class="scheda-val" style="font-family:var(--mono);color:var(--green)">${fmt(versato)} €</span></div>
       <div class="scheda-row"><span class="scheda-key">Saldo</span><span class="scheda-val" style="font-family:var(--mono);color:${saldo>0?'var(--red)':'var(--green)'}">${saldo>0?fmt(saldo)+' €':'✓ saldato'}</span></div>
     </div>`;
@@ -13782,6 +13983,11 @@ function skeleton(){
        <div id="fi-preview" style="margin-top:12px"></div>
        <div id="fi-go" style="display:none;margin-top:12px"></div>
      </div>
+     <div class="card" id="fin-ordp" style="display:none;margin-bottom:14px">
+       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-family:var(--serif);font-size:15px;font-weight:600">🔗 Abbina incassi agli ordini</div><button class="btn btn-ghost btn-sm" onclick="finToggleOrdini(false)">Chiudi</button></div>
+       <div style="font-size:12px;color:var(--ink2);margin:6px 0 10px;line-height:1.45">Per ogni entrata non ancora collegata cerco l'ordine: <b>numero d'ordine</b> scritto nella causale, <b>nome del cliente</b>, importo uguale a un pagamento dell'ordine o al saldo da incassare. Controlla, spunta e premi «Collega».</div>
+       <div id="ordp-res"></div>
+     </div>
      <div class="card" id="fin-amz" style="display:none;margin-bottom:14px">
        <div style="font-family:var(--serif);font-size:15px;font-weight:600;margin-bottom:6px">🛒 Abbina Amazon</div>
        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px;line-height:1.45">Carica il <b>report degli ordini</b> scaricato da Amazon Business (CSV o Excel). Le righe Amazon del Registro vengono abbinate agli ordini — col numero d'ordine se è scritto nella causale, altrimenti con lo <b>stesso importo</b> e una <b>data vicina</b> — e la descrizione diventa il <b>nome del prodotto</b>, così scegli la categoria. La causale della banca non si perde: va nelle Note.</div>
@@ -13841,11 +14047,12 @@ window.renderFinanze = function(){
   if(!FIN_LOADED){ const r=document.getElementById('fin-root'); if(r) r.innerHTML='<div style="padding:46px;text-align:center;color:var(--ink3)">Carico dal cloud…</div>'; caricaFinanzeDaCloud().then(()=>renderFinanze()); return; }
   if(!FIN_UNLOCKED){ PENDING='finanze'; renderPinGate('fin-root'); return; }
   const act = document.getElementById('topbar-actions');
-  if(act){ act.style.display=''; act.innerHTML = `<button class="btn btn-primary" id="fin-act-nuovo" onclick="finToggleForm(true)">+ Nuovo movimento</button> <button class="btn btn-sm" id="fin-act-import" onclick="finToggleImport(true)" style="border-color:var(--border2);color:var(--ink2)">⇩ Importa</button> <button class="btn btn-sm" id="fin-act-amz" onclick="finToggleAmazon(true)" style="border-color:var(--border2);color:var(--ink2)" title="Abbina le righe Amazon del Registro agli ordini del report Amazon Business: la descrizione diventa il nome del prodotto">🛒 Abbina Amazon</button>`; }
+  if(act){ act.style.display=''; act.innerHTML = `<button class="btn btn-primary" id="fin-act-nuovo" onclick="finToggleForm(true)">+ Nuovo movimento</button> <button class="btn btn-sm" id="fin-act-import" onclick="finToggleImport(true)" style="border-color:var(--border2);color:var(--ink2)">⇩ Importa</button> <button class="btn btn-sm" id="fin-act-amz" onclick="finToggleAmazon(true)" style="border-color:var(--border2);color:var(--ink2)" title="Abbina le righe Amazon del Registro agli ordini del report Amazon Business: la descrizione diventa il nome del prodotto">🛒 Abbina Amazon</button> <button class="btn btn-sm" id="fin-act-ord" onclick="finToggleOrdini(true)" style="border-color:var(--border2);color:var(--ink2)" title="Collega gli incassi del Registro (acconti e saldi) agli ordini">🔗 Abbina ordini</button>`; }
   if(!BUILT) skeleton();
   _finScrollbarInit();
   finTab(TAB);
   renderTable(); renderResoconto();
+  if(window._finVai) setTimeout(_finEvidenzia, 0);   // arrivo da un ordine: evidenzio la riga collegata
 };
 // Barra di scorrimento orizzontale FISSA in fondo allo schermo, sincronizzata
 // con la tabella movimenti: così si scorre a dx/sx senza dover arrivare in fondo.
@@ -14020,7 +14227,7 @@ function renderTable(){
     if(fE && (m.evento||'')!==fE) return false;
     if(fCol==='carta'){ if(!m.carta) return false; }   // 💳: per flag, anche se la riga ha altri colori (giallo/blu…)
     else if(fCol && coloreDi(m)!==fCol) return false;
-    if(q){ const hay=(dmy(m.data)+' '+(m.data||'')+' '+(m.tipo||'')+' '+(m.categoria||'')+' '+nat(m.categoria)+' '+(m.descrizione||'')+' '+(m.evento||'')+' '+(m.lordo==null?'':m.lordo)+' '+(m.note||'')+' '+(m.pagato||'')).toLowerCase(); if(!hay.includes(q)) return false; }
+    if(q){ const hay=(dmy(m.data)+' '+(m.data||'')+' '+(m.tipo||'')+' '+(m.categoria||'')+' '+nat(m.categoria)+' '+(m.descrizione||'')+' '+(m.evento||'')+' '+(m.lordo==null?'':m.lordo)+' '+(m.note||'')+' '+(m.pagato||'')+' '+(m.ordineRif||'')).toLowerCase(); if(!hay.includes(q)) return false; }
     return true;
   });
   const cntEl=document.getElementById('mov-count'); const nVer=all.filter(m=>m.daVerif).length; if(cntEl) cntEl.textContent = arr.length+' su '+all.length+(nVer?(' · '+nVer+' da verificare'):'');
@@ -14050,7 +14257,7 @@ function renderTable(){
         <div id="accl-${id}">${_finAccListHtml(m)}</div>
         <span id="res-${id}" style="display:${m.pagato==='ACCONTO'?'block':'none'};font-size:10px;color:var(--red);margin-top:2px">residuo ${eurF(_finResiduo(m))}</span></td>
       <td><select class="fc" style="min-width:104px" onchange="finUpd('${id}','ripartizione',this)" title="Su quanti mesi spalmare la competenza"><option value="mensile" ${(m.ripartizione||'mensile')==='mensile'?'selected':''}>Mensile</option><option value="trimestrale" ${m.ripartizione==='trimestrale'?'selected':''}>Trimestrale</option><option value="semestrale" ${m.ripartizione==='semestrale'?'selected':''}>Semestrale</option><option value="annuale" ${m.ripartizione==='annuale'?'selected':''}>Annuale</option></select></td>
-      <td><input type="text" class="fc" style="min-width:100px" value="${esc(m.note)}" onchange="finUpd('${id}','note',this)"></td>
+      <td><input type="text" class="fc" style="min-width:100px" value="${esc(m.note)}" onchange="finUpd('${id}','note',this)">${_finOrdCell(m)}</td>
       <td style="white-space:nowrap">${m.daVerif?`<button class="btn btn-sm fin-okbtn" onclick="finVerifica('${id}')" title="Segna come verificato">✓</button> `:''}<button class="btn btn-sm btn-danger" onclick="finDelete('${id}')">✕</button></td>
     </tr>`;
   }).join('');
@@ -14777,6 +14984,179 @@ window.amzApplica = async function(){
   document.getElementById('amz-map').style.display='none';
   document.getElementById('amz-res').innerHTML=''; document.getElementById('amz-file').value='';
   alert('Fatto: '+n+' righe ora hanno il nome del prodotto Amazon.'+(saltate?'\n'+saltate+' righe saltate (nel frattempo eliminate o già abbinate).':'')+'\n\nOra puoi scegliere la categoria riga per riga.');
+};
+/* ═══ INCASSI ↔ ORDINI (v3.67) ═══
+   Una riga di entrata si collega a un ordine (m.ordineId + m.ordineRif per mostrarlo).
+   L'ordine viene aggiornato da collegaVersamentoOrdine (script principale): aggancia il pagamento
+   con lo stesso importo o ne aggiunge uno, con finId = id della riga. */
+const ordNorm = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const ordRif = o => 'n. '+(o.num||'?')+(o.cliente?' · '+o.cliente:'');
+const ordVersato = o => (o.pagamenti||[]).reduce((s,p)=>s+(Number(p.importo)||0),0);
+const ordLista = () => ((typeof DB!=='undefined' && DB.get) ? (DB.get('ordini')||[]) : []).filter(o=>o.num!=='…');
+function ordPunteggio(m, o){
+  const txt = ' '+ordNorm((m.descrizione||'')+' '+(m.note||''))+' ';
+  let s = 0; const mot = [];
+  const num = String(o.num||'').trim();
+  if(/^\d+$/.test(num) && new RegExp('\\b(?:ord|ordine|odr|n|nr|num|rif)\\s*'+num+'\\b').test(txt)){ s+=100; mot.push('numero ordine nella causale'); }
+  const tok = [...new Set(ordNorm(o.cliente).split(' ').filter(t=>t.length>=3))];
+  const hit = tok.filter(t=>txt.includes(' '+t+' '));
+  if(tok.length>=2 && hit.length>=2){ s+=70; mot.push('nome e cognome'); }
+  else if(hit.length===1){ s += tok.length===1 ? 50 : 30; mot.push('nome cliente'); }
+  const imp = Math.abs(Number(m.lordo)||0), prezzo = Number(o.prezzoTotale)||0, residuo = prezzo-ordVersato(o);
+  if((o.pagamenti||[]).some(p=>!p.finId && Math.abs((Number(p.importo)||0)-imp)<0.005)){ s+=40; mot.push('stesso importo di un pagamento dell\'ordine'); }
+  else if(prezzo>0 && Math.abs(residuo-imp)<0.005){ s+=35; mot.push('importo = saldo da incassare'); }
+  else if(prezzo>0 && imp>residuo+0.005){ s-=60; }
+  const cr = String(o.creato||'').slice(0,10);
+  if(cr && m.data && cr>m.data && (new Date(cr)-new Date(m.data))/864e5>30) s-=40;   // ordine nato molto dopo l'incasso
+  return { s, mot };
+}
+function _finOrdCell(m){
+  if(m.ordineId) return `<div style="margin-top:3px;display:flex;gap:4px;align-items:center;font-size:11px"><a href="javascript:void 0" onclick="finApriOrdine('${esc(String(m.ordineId))}')" title="Apri l'ordine collegato" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px">📦 ${esc(m.ordineRif||'Ordine')}</a><button class="btn btn-sm btn-ghost" style="padding:0 5px;font-size:10px;line-height:1.4" title="Scollega dall'ordine" onclick="finScollega('${m.id}')">✕</button></div>`;
+  if(m.tipo==='Entrata') return `<button class="btn btn-sm" style="margin-top:3px;font-size:10.5px;padding:1px 7px" title="Collega questo incasso a un ordine (acconto o saldo)" onclick="finCollegaRiga('${m.id}')">🔗 Ordine</button>`;
+  return '';
+}
+window.finApriOrdine = function(oid){
+  const o = ((typeof DB!=='undefined' && DB.get) ? (DB.get('ordini')||[]) : []).find(x=>String(x.id)===String(oid));
+  if(!o){ alert('Ordine non trovato (forse è stato eliminato).'); return; }
+  showSchedaModal(o.id);
+};
+// Dall'ordine alla riga del Registro: apro il Registro (dopo l'eventuale PIN), tolgo i filtri e la evidenzio.
+window.finVaiAMovimento = function(fid){
+  window._finVai = fid;
+  try{ closeModal(); }catch(e){}
+  const el = [...document.querySelectorAll('.nav-item')].find(n=>(n.getAttribute('onclick')||'').includes("'finanze'"));
+  nav('finanze', el);
+};
+function _finEvidenzia(){
+  const id = window._finVai; window._finVai = null;
+  if(!id) return;
+  if(!load().some(m=>m.id===id)){ alert('La riga del Registro collegata non esiste più (forse è stata eliminata).'); return; }
+  ['mov-search','mov-f-tipo','mov-f-cat','mov-f-nat','mov-f-sal','mov-f-eve','mov-f-col','mov-f-dal','mov-f-al'].forEach(k=>{ const e=document.getElementById(k); if(e) e.value=''; });
+  finTab('mov'); renderTable();
+  const r = document.getElementById('row-'+id); if(!r) return;
+  r.scrollIntoView({block:'center'});
+  r.style.outline = '3px solid #D9A400'; r.style.outlineOffset = '-2px';
+  setTimeout(()=>{ r.style.outline=''; }, 4500);
+}
+// Collega più righe in fila. Il Registro va riletto dal cloud PRIMA (lo fa chi chiama).
+async function _finCollegaMolti(scelte, forza){
+  const arr = load(); const ok = [], saltate = [], superate = [];
+  for(const s of scelte){
+    const m = arr.find(x=>x.id===s.mid);
+    if(!m || m.ordineId){ saltate.push('una riga era già collegata o è stata eliminata'); continue; }
+    const r = await window.collegaVersamentoOrdine(s.oid, { id:m.id, data:m.data, lordo:m.lordo }, { forza });
+    if(r.supera){ superate.push({ s, m, r }); continue; }
+    if(r.errore){ saltate.push((r.o?ordRif(r.o)+': ':'')+r.errore); continue; }
+    m.ordineId = r.o.id; m.ordineRif = ordRif(r.o); ok.push({ m, r });
+  }
+  if(ok.length) save(arr);
+  return { ok, saltate, superate };
+}
+function _finEsitoTesto(res){
+  const agg = res.ok.filter(x=>x.r.aggiunto).length;
+  let t = res.ok.length ? '✓ Collegate '+res.ok.length+' righe.' : 'Nessuna riga collegata.';
+  if(agg) t += '\n\nSu '+agg+' ordini il versamento è stato AGGIUNTO ai pagamenti (metodo BONIFICO, nota Acconto/Saldo): controllali.';
+  if(res.superate.length) t += '\n\nNon collegate perché supererebbero il prezzo dell\'ordine:\n'+res.superate.map(x=>'• '+eurF(x.m.lordo)+' → '+ordRif(x.r.o||{})).join('\n')+'\n(collegale a mano col pulsante 🔗 Ordine sulla riga, se sei sicuro)';
+  if(res.saltate.length) t += '\n\nSaltate:\n'+res.saltate.map(x=>'• '+x).join('\n');
+  return t;
+}
+// Ricerca manuale dalla riga
+window.finCollegaRiga = function(id){
+  const m = load().find(x=>x.id===id); if(!m) return;
+  window._fcMid = id;
+  const dmy = s=>{ const q=String(s||'').split('-'); return q.length===3?q[2]+'/'+q[1]+'/'+q[0]:(s||''); };
+  showModal('Collega a un ordine', `
+    <div style="font-size:12.5px;color:var(--ink2);margin-bottom:8px;word-break:break-word"><span class="text-mono">${dmy(m.data)} · +${eurF(m.lordo)}</span><br>${esc(String(m.descrizione||'').replace(/\s+/g,' ').slice(0,140))}</div>
+    <input id="fc-q" placeholder="Cerca per numero d'ordine o cliente…" oninput="finCollegaFiltra()" style="width:100%">
+    <div id="fc-list" style="max-height:52vh;overflow:auto;margin-top:8px"></div>`, [{label:'Annulla', action:'closeModal()'}]);
+  finCollegaFiltra();
+  setTimeout(()=>{ const q=document.getElementById('fc-q'); if(q) q.focus(); }, 60);
+};
+window.finCollegaFiltra = function(){
+  const m = load().find(x=>x.id===window._fcMid), box = document.getElementById('fc-list'); if(!m||!box) return;
+  const q = ordNorm((document.getElementById('fc-q')||{}).value);
+  let l = ordLista().map(o=>Object.assign({o}, ordPunteggio(m,o)));
+  if(q) l = l.filter(x=>ordNorm(x.o.num+' '+x.o.cliente).includes(q));
+  l.sort((a,b)=>b.s-a.s || String(b.o.creato||'').localeCompare(String(a.o.creato||'')));
+  box.innerHTML = l.slice(0,30).map(x=>{
+    const res = Math.max(0,(Number(x.o.prezzoTotale)||0)-ordVersato(x.o));
+    return `<button type="button" class="btn" style="display:block;width:100%;text-align:left;margin-bottom:6px;white-space:normal;line-height:1.35;height:auto" onclick="finCollegaScegli('${esc(String(x.o.id))}')"><b>${esc(ordRif(x.o))}</b><br><span style="font-size:11px;color:var(--ink3)">totale ${eurF(x.o.prezzoTotale||0)} · da incassare ${eurF(res)}${x.s>=25&&x.mot.length?' · <span style="color:var(--green)">'+esc(x.mot.join(', '))+'</span>':''}</span></button>`;
+  }).join('') || '<div style="color:var(--ink3);font-size:12px">Nessun ordine trovato.</div>';
+};
+window.finCollegaScegli = async function(oid){
+  const mid = window._fcMid; closeModal();
+  await new Promise(r=>setTimeout(r,700));   // lascio partire un eventuale salvataggio appena chiesto
+  await caricaFinanzeDaCloud();               // il Registro si salva tutto insieme: lo rileggo prima di scrivere
+  let res = await _finCollegaMolti([{mid, oid}], false);
+  if(res.superate.length){
+    const x = res.superate[0];
+    if(!confirm('Con questo versamento l\'ordine '+ordRif(x.r.o||{})+' supera il suo prezzo (già versati '+eurF(x.r.versato)+' su '+eurF(x.r.prezzo)+').\n\nCollegarlo lo stesso?')) return;
+    res = await _finCollegaMolti([{mid, oid}], true);
+  }
+  renderTable(); renderResoconto();
+  if(res.ok.length){ const r=res.ok[0].r; alert('✓ Collegata all\'ordine '+ordRif(r.o)+'.'+(r.aggiunto?'\n\nNell\'ordine il versamento è stato aggiunto ai pagamenti come «'+r.o.pagamenti[r.idx].nota+'» (BONIFICO): controlla.':'\n\nNell\'ordine c\'era già il pagamento con lo stesso importo: l\'ho agganciato.')); }
+  else alert(_finEsitoTesto(res));
+};
+window.finScollega = async function(id){
+  const m = load().find(x=>x.id===id); if(!m||!m.ordineId) return;
+  if(!confirm('Scollegare questa riga dall\'ordine '+(m.ordineRif||'')+'?\n\nNell\'ordine il pagamento resta (non lo cancello, per non toccare eventuali fatture): se era sbagliato, toglilo a mano dall\'ordine.')) return;
+  const r = await window.scollegaVersamentoOrdine(m.ordineId, id);
+  if(r.errore && !r.nonTrovato){ alert('Non riesco ad aggiornare l\'ordine: '+r.errore); return; }
+  await new Promise(res=>setTimeout(res,700));
+  await caricaFinanzeDaCloud();
+  const arr = load(); const x = arr.find(y=>y.id===id);
+  if(x){ delete x.ordineId; delete x.ordineRif; save(arr); }
+  renderTable();
+};
+// Pannello «Abbina ordini»: proposte per tutte le entrate non collegate
+let ORDP = [];
+window.finToggleOrdini = function(on){
+  const p = document.getElementById('fin-ordp'); if(!p) return;
+  p.style.display = on ? '' : 'none';
+  if(on){ ordpCalcola(); p.scrollIntoView({block:'start', behavior:'smooth'}); }
+};
+function ordpCalcola(){
+  const box = document.getElementById('ordp-res'); if(!box) return;
+  const righe = load().filter(m=>m.tipo==='Entrata' && !m.ordineId && !m.amazonOrdine && (Number(m.lordo)||0)>0);
+  ORDP = righe.map(m=>{
+    const c = ordLista().map(o=>Object.assign({o}, ordPunteggio(m,o))).filter(x=>x.s>=25).sort((a,b)=>b.s-a.s).slice(0,6);
+    const top=c[0], sec=c[1];
+    const chiaro = !!top && top.s>=90 && (!sec || top.s-sec.s>=30);
+    return { m, c, scelta: chiaro ? String(top.o.id) : '', forte: chiaro && top.s>=130 };
+  }).filter(p=>p.c.length).sort((a,b)=>(b.m.data||'').localeCompare(a.m.data||''));
+  if(!righe.length){ box.innerHTML = '<div style="font-size:12px;color:var(--ink2)">Tutte le entrate sono già collegate a un ordine.</div>'; return; }
+  if(!ORDP.length){ box.innerHTML = '<div style="font-size:12px;color:var(--ink2)">Ci sono '+righe.length+' entrate non collegate, ma per nessuna trovo un ordine riconoscibile. Usa il pulsante <b>🔗 Ordine</b> sulla riga per cercarlo a mano.</div>'; return; }
+  const dmy = s=>{ const q=String(s||'').split('-'); return q.length===3?q[2]+'/'+q[1]+'/'+q[0]:(s||''); };
+  const nC = ORDP.filter(p=>p.scelta).length;
+  const card = p=>{
+    const m=p.m, top=p.c.find(x=>String(x.o.id)===p.scelta);
+    const nota = top ? (p.forte?'✓ molto probabile':'≈ probabile')+' — '+esc(top.mot.join(', ')) : 'Più ordini possibili: scegli tu';
+    return '<div class="ordp-riga" data-mid="'+esc(m.id)+'" style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-start;padding:9px 10px;border-bottom:1px solid var(--border)">'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;flex:1 1 260px;min-width:0"><input type="checkbox" class="ordp-chk" style="width:auto;margin-top:3px" '+(p.scelta?'checked':'')+'>'+
+      '<span style="min-width:0"><span class="text-mono" style="font-size:12px">'+dmy(m.data)+' · +'+eurF(m.lordo)+'</span><br><span style="font-size:11px;color:var(--ink3);word-break:break-word">'+esc(String(m.descrizione||'').replace(/\s+/g,' ').slice(0,110))+'</span></span></label>'+
+      '<div style="flex:1 1 260px;min-width:0;font-size:12.5px"><span style="font-size:11px;color:'+(top?'var(--green)':'var(--amber)')+'">'+nota+'</span><br>'+
+      '<select class="ordp-sel fc" style="max-width:100%;margin-top:4px" onchange="this.closest(\'.ordp-riga\').querySelector(\'.ordp-chk\').checked=!!this.value"><option value="">— nessuno —</option>'+
+      p.c.map(x=>'<option value="'+esc(String(x.o.id))+'"'+(String(x.o.id)===p.scelta?' selected':'')+'>'+esc(ordRif(x.o))+' · '+eurF(x.o.prezzoTotale||0)+'</option>').join('')+'</select></div></div>';
+  };
+  box.innerHTML = '<div style="font-size:12px;color:var(--ink2);margin-bottom:8px">Entrate non collegate: <b>'+righe.length+'</b> — con proposta '+ORDP.length+' ('+nC+' già scelte, '+(ORDP.length-nC)+' da scegliere) · senza proposta '+(righe.length-ORDP.length)+' (usa 🔗 Ordine sulla riga).</div>'+
+    '<div class="card" style="padding:0;max-height:60vh;overflow:auto">'+ORDP.map(card).join('')+'</div>'+
+    '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-primary btn-sm" id="ordp-go" onclick="ordpApplica()">Collega le righe spuntate</button>'+
+    '<span style="font-size:11.5px;color:var(--ink3)">Sull\'ordine il versamento aggancia il pagamento con lo stesso importo; se non c\'è, lo aggiunge.</span></div>';
+}
+window.ordpApplica = async function(){
+  const scelte = [];
+  document.querySelectorAll('#ordp-res .ordp-riga').forEach(el=>{
+    const chk=el.querySelector('.ordp-chk'), sel=el.querySelector('.ordp-sel');
+    if(chk && chk.checked && sel && sel.value) scelte.push({ mid:el.dataset.mid, oid:sel.value });
+  });
+  if(!scelte.length){ alert('Nessuna riga spuntata (o nessun ordine scelto).'); return; }
+  const btn = document.getElementById('ordp-go'); if(btn){ btn.disabled=true; btn.textContent='Collego…'; }
+  await new Promise(r=>setTimeout(r,700));
+  await caricaFinanzeDaCloud();
+  const res = await _finCollegaMolti(scelte, false);
+  renderTable(); renderResoconto();
+  document.getElementById('fin-ordp').style.display='none';
+  alert(_finEsitoTesto(res));
 };
 window.finClearAll = function(){
   const n = load().length;

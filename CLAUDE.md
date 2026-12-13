@@ -91,10 +91,12 @@ Andrea e Giulia possono modificare lo stesso record insieme. La protezione:
 
 ## 6. Fisco e legale (massima cautela — non decidere da solo)
 
-Il modulo fatture genera **FatturaPA** verso lo **SDI**. Qui gli errori costano.
-- Serie fatture: **`/BM`** (gestionale) è separata dalla serie **FPR** di Aruba. Non mescolarle.
-- **`TD01`**, scorporo IVA **22% dal lordo**, `formatoTrasmissione`: logica fiscale delicata.
-- **Non inviare/abilitare invii reali a SDI** finché non sono chiarite con il commercialista le tre domande aperte (trattamento **TD01 per acconti**, separazione serie **/BM**, **scorporo 22%** dal lordo). Prossimi step tecnici noti: validazione checksum CF/P.IVA e gestione dello scarto SDI.
+Il modulo fatture genera **FatturaPA** (XML) che Andrea **carica su Aruba**; è Aruba a inviarla allo **SDI**. Qui gli errori costano.
+- **Numerazione UNICA con Aruba (v3.67).** Il commercialista ha **bocciato la serie separata `/BM`**: mai reintrodurla. Prima di generare, il gestionale chiede l'ultimo numero emesso su Aruba (scritto com'è, es. `12/FPR`) e propone il successivo; `botti_fatture` registra solo ciò che è stato generato (`numero_completo` = numero Aruba). Una fattura generata ma non caricata si segna `stato='annullata'` («✕ non caricata»), non si cancella.
+- **Pagamenti fatturati a mano su Aruba**: `dati.fattureAruba = [{key:'<id>#p<indice>', numero, importo, il}]` sull'ordine (fuori da `pagamenti`, così il salvataggio del form non lo tocca): bloccano la doppia fatturazione e contano nel «già fatturato».
+- **`TD01` sempre, anche per gli acconti** (deciso da Andrea, chiarito). Da confermare col commercialista: **scorporo 22% dal lordo**. `formatoTrasmissione`: logica fiscale delicata.
+- Prima della fattura si controllano le cifre di controllo di **codice fiscale e P.IVA** (`fattCfValido`, `fattPivaValida`). Ancora da fare: gestione dello scarto SDI.
+- **Pagamenti ↔ Registro**: un pagamento con `finId` è collegato a una riga del Registro Finanziario (`m.ordineId`). I pagamenti non vanno mai tolti né riordinati da codice automatico: la chiave fattura `<id>#p<indice>` dipende dall'indice.
 - **Arrotondamenti nelle timbrature**: da validare col commercialista prima di applicarli.
 - **Principio sentinella IVA (esplicito > silenzioso):** non auto-compilare mai valori che rendano "revisionato" indistinguibile da "dimenticato" (IVA sulle righe di banca, quantità materiali, default distinta base). Se un valore va rivisto da un umano, lascialo vuoto/segnalato, non riempirlo di nascosto.
 - **Qualsiasi cosa tocchi fisco/legale va segnalata ad Andrea proattivamente**, non decisa di iniziativa.
