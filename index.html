@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Provincia compilata in automatico dalla città (elenco ufficiale ISTAT dei comuni): nel form ordine, in fattura e nell'export anagrafica Aruba">v3.70 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: il numero di una fattura «non caricata» torna davvero libero e viene proposto («usa questo»); riusarlo aggiorna la vecchia riga">v3.71 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.70';
+window.APP_VERSION = '3.71';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2132,15 +2132,21 @@ function fattNumeroSuccessivo(ultimo, anno){
 // L'ultimo numero che il gestionale conosce: fatture generate qui, pagamenti segnati "già fatta su Aruba",
 // ultimo numero confermato su questo dispositivo. È solo una PROPOSTA: decide quello che c'è su Aruba.
 async function fattUltimoNoto(anno){
-  const cand = [];
+  const cand = [], annullati = new Set(), validi = new Set();
   try{
-    const { data } = await sb.from('botti_fatture').select('numero_completo,stato').eq('anno',anno).order('created_at',{ascending:false}).limit(50);
-    (data||[]).forEach(f=>{ if(f.stato!=='annullata' && f.numero_completo && !/\/BM$/i.test(f.numero_completo)) cand.push(f.numero_completo); });
+    const { data } = await sb.from('botti_fatture').select('numero_completo,stato').eq('anno',anno).order('created_at',{ascending:false}).limit(200);
+    (data||[]).forEach(f=>{
+      if(!f.numero_completo || /\/BM$/i.test(f.numero_completo)) return;
+      if(f.stato==='annullata') annullati.add(f.numero_completo); else { validi.add(f.numero_completo); cand.push(f.numero_completo); }
+    });
   }catch(e){}
-  (DB.get('ordini')||[]).forEach(o=>(o.fattureAruba||[]).forEach(f=>{ if(String(f.il||'').slice(0,4)===String(anno)) cand.push(f.numero); }));
-  try{ const l=localStorage.getItem('botti_fatt_ultimo_'+anno); if(l) cand.push(l); }catch(e){}
+  (DB.get('ordini')||[]).forEach(o=>(o.fattureAruba||[]).forEach(f=>{ if(String(f.il||'').slice(0,4)===String(anno)){ cand.push(f.numero); validi.add(String(f.numero)); } }));
+  try{ const l=localStorage.getItem('botti_fatt_ultimo_'+anno); if(l && !(annullati.has(l) && !validi.has(l))) cand.push(l); }catch(e){}
   let best='', bn=0;
   cand.forEach(c=>{ const n=fattProgressivo(c, anno); if(n>bn){ bn=n; best=String(c); } });
+  // numeri di fatture «non caricate» mai riusati: tornati liberi (v3.71)
+  const liberi = [...annullati].filter(x=>!validi.has(x)).sort((a,b)=>fattProgressivo(a,anno)-fattProgressivo(b,anno));
+  fattUltimoNoto.liberi = liberi;
   return best;
 }
 
@@ -2404,8 +2410,9 @@ window.fattSegnaAruba = async function(oid, idx, togli){
 window.fattAnnullaGenerata = async function(oid, fid){
   if(!confirm('Confermi che questo XML NON è stato caricato né inviato su Aruba?\n\nLa fattura viene segnata come «non caricata» e il suo numero torna libero per la prossima.')) return;
   try{
-    const { data, error } = await sb.from('botti_fatture').update({ stato:'annullata' }).eq('id', fid).eq('stato','generata').select('id');
+    const { data, error } = await sb.from('botti_fatture').update({ stato:'annullata' }).eq('id', fid).eq('stato','generata').select('id,anno,numero_completo');
     if(error) throw error;
+    (data||[]).forEach(f=>{ try{ if(localStorage.getItem('botti_fatt_ultimo_'+f.anno)===f.numero_completo) localStorage.removeItem('botti_fatt_ultimo_'+f.anno); }catch(e){} });
     if(!data || !data.length){ alert('Non aggiornata: forse il suo stato era già cambiato. Ricarico.'); }
   }catch(e){ alert('Non riesco a segnarla: '+((e&&e.message)||e)); }
   renderFattCard(oid);
@@ -2449,6 +2456,7 @@ async function _fattAnteprima(oid, lordo, metodo, descrizione, pagamentoKey){
       <div>Apri <b>Aruba</b> e guarda il numero dell'<b>ultima fattura emessa</b>. Scrivilo qui esattamente com'è scritto su Aruba:</div>
       <input id="fatt-ultimo" value="${_esc(ultimo)}" placeholder="es. 12/FPR" oninput="fattAggiornaProssimo()" style="width:100%;margin-top:6px;font-family:var(--mono)">
       ${ultimo?'<div style="font-size:11px;color:var(--amber);margin-top:3px">È l\'ultimo numero che conosce il gestionale: se nel frattempo hai fatto fatture a mano su Aruba, correggilo.</div>':''}
+      ${(fattUltimoNoto.liberi||[]).length?'<div style="font-size:11.5px;margin-top:8px;padding:6px 8px;background:#FFF6D6;border:1px solid #E8C860;border-radius:6px">Numero rimasto <b>libero</b> (fattura «non caricata»): '+fattUltimoNoto.liberi.map(n=>'<b>'+_esc(n)+'</b> <button type="button" class="btn btn-sm" style="padding:0 6px;font-size:11px" onclick="document.getElementById(\'fatt-prossimo\').value=\''+_esc(n).replace(/\'/g,'')+'\'">usa questo</button>').join(' ')+'<br><span style="color:var(--ink3)">Usalo solo se la data di questa fattura è la stessa delle fatture con numero più alto, così numeri e date restano in ordine.</span></div>':''}
       <div style="margin-top:12px">Numero di <b>questa</b> fattura:</div>
       <input id="fatt-prossimo" style="width:100%;margin-top:4px;font-family:var(--mono);font-weight:600">
       <div style="font-size:11px;color:var(--ink3);margin-top:3px">Lo calcolo io (ultimo + 1). Se il formato non torna, correggilo a mano.</div>
@@ -2503,13 +2511,19 @@ window.fattConferma = async function(){
   const w = window.open('', '_blank');
   if(w){ try{ w.document.write('<p style="font-family:sans-serif;padding:20px">Preparo la copia di cortesia…</p>'); }catch(e){} }
   try{
-    const { error } = await sb.from('botti_fatture').insert({
+    const riga = {
       anno:p.anno, numero:p.numero, numero_completo:p.numeroDoc, data:p.gen.dataDoc,
       tipo:p.pagamentoKey?'pagamento':'libera', tipo_documento:'TD01', metodo_pagamento:p.metodo,
       ordine_id:p.oid, cliente:p.cliente.denominazione,
       imponibile:p.gen.imponibile, imposta:p.gen.imposta, totale:p.gen.totale,
       xml:p.gen.xml, stato:'generata', pagamento_key:p.pagamentoKey||null,
-    });
+    };
+    // numero già usato da una fattura «non caricata»: riuso quella riga (v3.71)
+    const { data:vecchie, error:eV } = await sb.from('botti_fatture').select('id').eq('anno',p.anno).eq('numero_completo',p.numeroDoc).eq('stato','annullata').limit(1);
+    if(eV) throw eV;
+    const { error } = (vecchie && vecchie.length)
+      ? await sb.from('botti_fatture').update(riga).eq('id', vecchie[0].id).eq('stato','annullata')
+      : await sb.from('botti_fatture').insert(riga);
     if(error){
       if(String(error.code)==='23505') throw new Error('nel gestionale c\'è già una fattura '+p.anno+' con il progressivo '+p.numero+' (forse una vecchia prova della serie /BM). Non ho consumato nessun numero: scrivimi e la sistemiamo.');
       throw error;
