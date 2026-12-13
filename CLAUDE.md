@@ -83,6 +83,8 @@ Andrea e Giulia possono modificare lo stesso record insieme. La protezione:
 - Dopo un salvataggio riuscito, si **rimemorizza il nuovo `updated_at`**.
 - In caso di conflitto: si **ricarica la verità dal cloud** e si avvisa l'utente di rifare la modifica.
 
+**Ordini evento (v3.65):** la tabella `ordini_evento` non ha `updated_at`, quindi il segnale di modifica è **`dati._rev`** (l'update passa solo con `.eq('dati->>_rev', o._rev)`, o `.is(...,null)` per le righe vecchie). Si salva **un ordine alla volta** (`saveOrdiniEvento(lista, ordine)` / `salvaOeSingolo`), mai la lista intera. Chi apre un ordine lo «prende in mano» con **`dati._aperto`** (rinnovato ogni minuto, scade dopo 3): gli altri lo vedono in sola lettura, non possono eliminarlo né convertirlo. Le scritture di altri su un ordine in mano (preventivo agganciato, promemoria) vengono unite ai campi del form, non scartate.
+
 **Regole:** non sostituire questo schema con "last-write-wins". Ogni nuova scrittura su record condivisi deve **rispettare `updated_at`**. Preferisci sempre **operazioni non distruttive** (flag + storico) alla cancellazione (come già fatto per promemoria, stati ordine, ricalcolo giacenze).
 
 ---

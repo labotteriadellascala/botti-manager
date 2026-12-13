@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Nesting: le commesse si scelgono cliccando le card nel Piano produzione (giorni o kanban), poi «Scegli materiale».">v3.64 — 10/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini evento: niente più dati persi né sovrascritti. Si salva solo l'ordine modificato; un ordine aperto da un altro si vede in sola lettura; il PDF salva prima i dati a schermo.">v3.65 — 12/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.64';
+window.APP_VERSION = '3.65';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2572,7 +2572,7 @@ var DB = {
       } else if (k === 'contatti') {
         sincronizzaContatti(v);                   // salvo tutta la lista contatti (CRM leggero)
       } else if (k === 'ordiniEvento') {
-        sincronizzaOrdiniEvento(v);               // sincronizza la lista ordini evento
+        // gli ordini evento si salvano in modo MIRATO (salvaOeSingolo, v3.65), non qui
       }
       return;
     }
@@ -2850,42 +2850,260 @@ async function creaOrdineEventoSingolo(oe) {
   } catch (e) { console.error('✖ Creazione ordine evento fallita:', e); }
 }
 
-let _syncOeInCorso = false;
-async function sincronizzaOrdiniEvento(lista) {
-  if (_syncOeInCorso) return;
-  _syncOeInCorso = true;
+// v3.65 — ORDINI EVENTO SENZA PASTICCI.
+// Prima ogni salvataggio riscriveva TUTTA la lista (secondi, con 30+ ordini) e un salvataggio
+// arrivato nel frattempo veniva SCARTATO in silenzio: il dato restava solo sul telefono e
+// spariva al ricaricamento (AFI26 - 35, 12/12/2026). Ora:
+//  • si scrive SOLO l'ordine toccato, e i salvataggi dello stesso ordine si mettono in fila;
+//  • locking ottimistico come per gli ordini (CLAUDE.md §5): la tabella non ha updated_at, quindi
+//    il «segnale di modifica» è dati._rev e l'update passa solo se nel cloud c'è ancora quello.
+//    Se non passa: si ricarica la verità e si avvisa, mostrando cosa si era scritto;
+//  • chi apre un ordine lo «prende in mano» (dati._aperto, rinnovato ogni minuto, scade dopo 3
+//    minuti senza rinnovo): gli altri lo vedono in sola lettura finché non lo chiude.
+const OE_BLOCCO_MS = 3 * 60 * 1000;
+const OE_RINNOVO_MS = 60 * 1000;
+// Identità di QUESTA scheda del browser: resta uguale se la pagina viene ricaricata (sessionStorage),
+// così ricaricando non ci si ritrova bloccati dal proprio stesso ordine.
+const OE_DISP = (function () {
+  try { let d = sessionStorage.getItem('botti_oe_disp'); if (!d) { d = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); sessionStorage.setItem('botti_oe_disp', d); } return d; }
+  catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+})();
+const OE_CAMPI_FORM = ['ragioneSociale','telefono','mail','indirizzo','cap','citta','cf','piva','noteGenerali',
+  'promemoriaData','promemoriaNota','promemoriaDest','totale','caparra','metodoCaparra','espo'];
+const _oeCode = new WeakMap();     // ordine → ultimo salvataggio in fila
+const _oeInVolo = new Set();       // salvataggi non ancora finiti
+const _oeBasi = new WeakMap();      // ordine → com'era nel cloud l'ultima volta (per dire cosa ho cambiato io)
+const _oeDaSalvare = new WeakSet(); // ordini con modifiche che il cloud non ha ancora (rete assente): mai sostituirli con la copia del cloud
+let _oeTenuto = null;              // { oe, ultimo }: l'ordine che QUESTA scheda ha in mano
+let _oeModificabile = true;        // false = form aperto in sola lettura
+let _oeBanner = null;              // { motivo, blocco } per ridisegnare l'avviso col form
+
+function _oeRevNuovo() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function _oeChiave(o) { return o ? (o._id || o.num) : null; }
+// Il form resta nel DOM anche quando si passa a un'altra pagina: «aperto» = presente E pagina visibile
+function _oeFormAperto() { const p = document.getElementById('page-ordini-evento'); return !!document.getElementById('oe-rs') && !!p && p.classList.contains('active'); }
+function _oeIoBlocco(prima) {
+  const e = window.__UTENTE_EMAIL__ || '';
+  const ora = new Date().toISOString();
+  return { email: e, nome: (typeof nomeUtente === 'function' ? nomeUtente(e) : e), disp: OE_DISP,
+           da: (prima && prima.disp === OE_DISP && prima.da) ? prima.da : ora, il: ora };
+}
+// Blocco di UN ALTRO (persona o altro dispositivo) ancora valido, altrimenti null
+function _oeBloccoAltrui(o) {
+  const a = o && o._aperto;
+  if (!a || !a.il || a.disp === OE_DISP) return null;
+  if (Date.now() - new Date(a.il).getTime() > OE_BLOCCO_MS) return null;
+  return a;
+}
+function _oeDaRiga(r) { const o = r.dati || { num: r.num }; o._id = r.id; return o; }
+async function _oeLeggiCloud(id) {
   try {
-    // Aggiorno/creo ogni ordine per id (upsert), senza svuotare la tabella:
-    // gli ordini di altri che non sono nella mia lista restano intatti.
-    for (const oe of (lista || [])) {
-      if (oe._id) {
-        const { error } = await sb.from('ordini_evento').update({ num: oe.num, dati: oe }).eq('id', oe._id);
-        if (error) console.error('✖ Errore aggiornamento ordine evento:', error.message);
-      } else {
-        await creaOrdineEventoSingolo(oe);   // non ha ancora id → lo creo (mirato)
-      }
+    const { data, error } = await sb.from('ordini_evento').select('*').eq('id', id).maybeSingle();
+    if (error) return { letto: false };
+    return { letto: true, oe: data ? _oeDaRiga(data) : null };
+  } catch (e) { return { letto: false }; }
+}
+// Mette «nuovo» al posto di «vecchio» nella lista (null = eliminato), tenendo agganciati form e presa in mano
+function _oeSostituisci(vecchio, nuovo) {
+  const lista = getOrdiniEvento();
+  const k = lista.indexOf(vecchio);
+  if (k < 0) return -1;
+  if (nuovo) lista[k] = nuovo;
+  else {
+    lista.splice(k, 1);
+    if (_oeIdx !== null) { if (_oeIdx === k) _oeIdx = null; else if (_oeIdx > k) _oeIdx--; }
+  }
+  if (_oeTenuto && _oeTenuto.oe === vecchio) {
+    if (nuovo && nuovo._aperto && nuovo._aperto.disp === OE_DISP) _oeTenuto.oe = nuovo; else _oeTenuto = null;
+  }
+  _cache.ordiniEvento = lista;
+  return nuovo ? k : -1;
+}
+
+function _oeInFila(oe, opz) {
+  const prima = _oeCode.get(oe) || Promise.resolve();
+  const p = prima.catch(() => {}).then(() => _scriviOe(oe, opz || {}, 0));
+  _oeCode.set(oe, p);
+  _oeInVolo.add(p);
+  p.finally(() => _oeInVolo.delete(p));
+  return p;
+}
+function salvaOeSingolo(oe, opz) { return oe ? _oeInFila(oe, opz).then(r => r.ok) : Promise.resolve(true); }
+
+async function _scriviOe(oe, opz, giro) {
+  const nuovo = _oeRevNuovo();
+  const io = window.__UTENTE_EMAIL__ || null;
+  const dati = Object.assign({}, oe, { _rev: nuovo, _modDa: io, _modIl: new Date().toISOString() });
+  try {
+    if (oe._id) {
+      let q = sb.from('ordini_evento').update({ num: oe.num, dati: dati }).eq('id', oe._id);
+      q = oe._rev ? q.eq('dati->>_rev', oe._rev) : q.is('dati->>_rev', null);   // protezione anti-sovrascrittura
+      const { data, error } = await q.select('id');
+      if (error) throw error;
+      if (!data || !data.length) return await _oeConflitto(oe, opz, giro);
+    } else {
+      const { data, error } = await sb.from('ordini_evento').insert({ num: oe.num || null, dati: dati }).select().single();
+      if (error) throw error;
+      oe._id = data.id;   // collego l'id Supabase per le modifiche future
     }
-    console.log('✔ Ordini evento sincronizzati col cloud:', (lista||[]).length);
+    oe._rev = nuovo; oe._modDa = io; oe._modIl = dati._modIl;
+    _oeDaSalvare.delete(oe);
+    _oeBasi.set(oe, JSON.parse(JSON.stringify(dati)));
+    console.log('✔ Ordine evento salvato (mirato):', oe.num);
+    return { ok: true, oe: oe };
   } catch (e) {
-    console.error('✖ Sincronizzazione ordini evento fallita:', e);
-  } finally {
-    _syncOeInCorso = false;
+    const m = (e && e.message) || String(e);
+    console.error('✖ Salvataggio ordine evento fallito:', oe.num, m);
+    _oeDaSalvare.add(oe);
+    if (opz.avvisaErrore !== false)
+      alert('Attenzione: l\'ordine evento ' + (oe.num || '') + ' NON è stato salvato nel cloud.\n' + m +
+            '\n\nControlla la connessione e premi di nuovo Salva. Finché non riesce, i dati sono solo su questo dispositivo: non ricaricare la pagina.');
+    return { ok: false, errore: m };
   }
 }
 
+// L'update non è passato: nel cloud l'ordine è cambiato (o non c'è più) dall'ultima volta che l'ho letto.
+async function _oeConflitto(oe, opz, giro) {
+  const r = await _oeLeggiCloud(oe._id);
+  if (!r.letto) {
+    if (opz.avvisaErrore !== false) alert('Attenzione: non riesco a verificare l\'ordine evento ' + (oe.num || '') + ' nel cloud, quindi NON l\'ho salvato.\nControlla la connessione e premi di nuovo Salva.');
+    return { ok: false, errore: 'verifica' };
+  }
+  const n = r.oe;
+  // 1) Ce l'ho ancora in mano io: un altro ha toccato solo cose fuori dal form (preventivo agganciato,
+  //    promemoria fatto, conversione…). Unisco i miei campi del form ai suoi e riprovo.
+  if (n && n._aperto && n._aperto.disp === OE_DISP && giro < 2) {
+    OE_CAMPI_FORM.concat(['prodotti']).forEach(c => { if (c in oe) n[c] = oe[c]; });
+    if (oe._aperto) n._aperto = oe._aperto; else delete n._aperto;
+    _oeSostituisci(oe, n);
+    return _scriviOe(n, opz, giro + 1);
+  }
+  // 2) Modificato (o eliminato) da un altro: NON sovrascrivo.
+  const mie = (opz.presa || opz.rilascio) ? '' : _oeRiassunto(oe, n);
+  const formSuQuesto = _oeFormAperto() && _oeIdx !== null && getOrdiniEvento()[_oeIdx] === oe;
+  const k = _oeSostituisci(oe, n);
+  if (!opz.presa && !opz.rilascio) {
+    const chi = n && n._modDa ? nomeUtente(n._modDa) : 'qualcun altro';
+    if (!mie && n) alert('ℹ️ Ordine evento ' + (oe.num || '') + ': nel frattempo l\'ha modificato ' + chi + '.\nNon avevi modifiche da salvare: ora vedi la versione aggiornata.');
+    else alert('⚠️ Ordine evento ' + (oe.num || '') + (n ? ' modificato da ' + chi + ' mentre lo avevi aperto.' : ' eliminato da qualcun altro.') +
+          '\n\nLa tua modifica NON è stata salvata, per non cancellare la sua.' +
+          (mie ? '\n\nQuello che avevi scritto (ricopialo se serve):\n' + mie : '') +
+          (n ? '\n\nOra vedi la versione aggiornata.' : ''));
+  }
+  if (formSuQuesto) {
+    if (k >= 0) editOrdineEvento(k, { giaFresco: true });
+    else { renderOrdiniEvento(); document.getElementById('topbar-title').textContent = 'Ordini Evento'; }
+  } else if (!document.getElementById('oe-rs') && document.getElementById('page-ordini-evento').classList.contains('active')) {
+    renderOrdiniEvento();
+  }
+  return { ok: false, conflitto: true };
+}
+// Cosa avevo scritto di DIVERSO dalla versione del cloud (n), da ricopiare dopo un conflitto
+function _oeRiassunto(oe, n) {
+  const t = Object.assign({}, oe);
+  if (_oeIdx !== null && getOrdiniEvento()[_oeIdx] === oe) _oeLeggiForm(t);
+  const base = _oeBasi.get(oe) || n;   // confronto con com'era quando l'ho aperto (o salvato l'ultima volta)
+  const uguale = c => base && String(t[c] == null ? '' : t[c]) === String(base[c] == null ? '' : base[c]);
+  const et = { ragioneSociale:'Cliente', telefono:'Telefono', mail:'Email', indirizzo:'Indirizzo', citta:'Città', totale:'Totale', caparra:'Caparra', noteGenerali:'Note' };
+  const righe = [];
+  Object.keys(et).forEach(c => { if (t[c] && !uguale(c)) righe.push('• ' + et[c] + ': ' + t[c]); });
+  const pulisci = a => (a || []).filter(x => x && String(x).trim());
+  const p = pulisci(t.prodotti);
+  if (p.length && !(base && p.join('\u0001') === pulisci(base.prodotti).join('\u0001'))) righe.push('• Prodotti: ' + p.join(' | '));
+  return righe.join('\n');
+}
+// I prodotti scritti negli ultimi istanti partono subito (prima di ricaricare o chiudere)
+function _oeFlush() {
+  if (!updateOeProdotto._t) return;
+  clearTimeout(updateOeProdotto._t); updateOeProdotto._t = null;
+  if (updateOeProdotto._oe) salvaOeSingolo(updateOeProdotto._oe);
+}
+// Libera un ordine che avevo in mano
+function _oeRilascia(oe) {
+  if (!oe || !oe._aperto || oe._aperto.disp !== OE_DISP) return Promise.resolve(true);
+  delete oe._aperto;
+  if (!oe._id) return Promise.resolve(true);
+  return salvaOeSingolo(oe, { avvisaErrore: false, rilascio: true });
+}
+// Ogni 15 s: se il form non è più aperto libero l'ordine, altrimenti ogni minuto rinnovo la presa.
+function _oeControllaPresa(subito) {
+  const s = _oeTenuto; if (!s) return;
+  const aperto = _oeFormAperto() && _oeIdx !== null && getOrdiniEvento()[_oeIdx] === s.oe && _oeModificabile;
+  if (!aperto) { _oeTenuto = null; _oeRilascia(s.oe); return; }
+  if (document.hidden) return;
+  if (subito || Date.now() - s.ultimo >= OE_RINNOVO_MS) {
+    s.ultimo = Date.now();
+    s.oe._aperto = _oeIoBlocco(s.oe._aperto);
+    _oeInFila(s.oe, { avvisaErrore: false });
+  }
+}
+setInterval(function () { _oeControllaPresa(false); }, 15000);
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') _oeControllaPresa(true); });
+// Chiudere la scheda mentre un salvataggio è in corso lo perderebbe: il browser chiede conferma
+window.addEventListener('beforeunload', function (e) { if (_oeInVolo.size || updateOeProdotto._t) { e.preventDefault(); e.returnValue = ''; } });
+
+// Avviso breve in basso (es. «salvato»)
+function _toastOe(testo) {
+  try {
+    const v = document.getElementById('oe-toast'); if (v) v.remove();
+    const t = document.createElement('div');
+    t.id = 'oe-toast'; t.setAttribute('role', 'status');
+    t.style.cssText = 'position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99995;background:var(--ink);color:#fff;border-radius:10px;padding:9px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:92vw';
+    t.textContent = testo;
+    document.body.appendChild(t);
+    setTimeout(() => { if (t.parentNode) t.remove(); }, 3500);
+  } catch (e) {}
+}
+
+// Dopo l'inserimento: se nello stesso istante un altro ha creato un ordine con lo STESSO numero,
+// uno dei due (sempre lo stesso, deciso dall'id) prende il numero successivo.
+async function _oeVerificaNumero(oe) {
+  if (!oe || !oe._id || !oe.num) return;
+  try {
+    const { data, error } = await sb.from('ordini_evento').select('id').eq('num', oe.num);
+    if (error || !data || data.length < 2) return;
+    const ids = data.map(r => String(r.id)).sort();
+    if (ids[0] === String(oe._id)) return;            // il primo tiene il numero
+    const vecchio = oe.num;
+    await caricaOrdiniEventoDaCloud();
+    const lista = getOrdiniEvento();
+    const mio = lista.find(o => o._id === oe._id) || oe;
+    mio.num = _oeProssimoNum(mio.canale, lista.filter(o => o !== mio));
+    if (await salvaOeSingolo(mio)) {
+      if (_oeIdx !== null && getOrdiniEvento()[_oeIdx] === mio) document.getElementById('topbar-title').textContent = 'Ordine Evento — ' + mio.num;
+      if (_oeFormAperto() && _oeIdx !== null && getOrdiniEvento()[_oeIdx] === mio) { _oeLeggiForm(mio); renderFormOrdineEvento(mio, _oeIdx); _oeRiapplica(); }
+      alert('Nello stesso momento qualcun altro ha creato l\'ordine ' + vecchio + '.\nIl tuo è diventato ' + mio.num + ' (nessun dato perso).');
+    }
+  } catch (e) { console.error('Verifica numero ordine evento:', e); }
+}
+
 async function caricaOrdiniEventoDaCloud() {
+  _oeFlush();
+  if (_oeInVolo.size) await Promise.allSettled([..._oeInVolo]);   // prima finisco di salvare
+  const vecchia = _cache.ordiniEvento || [];
+  const chiaveAperto = (_oeIdx !== null && vecchia[_oeIdx]) ? _oeChiave(vecchia[_oeIdx]) : null;
   const { data, error } = await sb.from('ordini_evento').select('*');
   if (error) {
     console.error('✖ Errore caricamento ordini evento:', error.message);
-    _cache.ordiniEvento = [];
-    return;
+    if (!_cache.ordiniEvento) _cache.ordiniEvento = [];   // v3.65: mai svuotare la copia buona per un errore di rete
+    return false;
   }
-  _cache.ordiniEvento = (data || []).map(r => {
-    const oe = r.dati || { num: r.num };
-    oe._id = r.id;        // collego l'id per le modifiche
-    return oe;
+  const nuova = (data || []).map(_oeDaRiga);
+  vecchia.filter(o => !o._id).forEach(o => nuova.push(o));   // ordini locali non ancora arrivati nel cloud
+  // v3.65: un ordine con modifiche non ancora arrivate al cloud resta quello locale e si riprova a salvarlo
+  // (se nel frattempo un altro l'ha cambiato, il segnale di modifica lo scopre e avvisa)
+  vecchia.filter(o => o._id && _oeDaSalvare.has(o)).forEach(o => {
+    const k = nuova.findIndex(x => x._id === o._id);
+    if (k >= 0) { nuova[k] = o; setTimeout(() => salvaOeSingolo(o, { avvisaErrore: false }), 0); }
   });
-  console.log('✔ Ordini evento caricati dal cloud:', _cache.ordiniEvento.length);
+  _cache.ordiniEvento = nuova;
+  if (chiaveAperto !== null) {   // il form aperto resta agganciato al SUO ordine, non a un indice
+    const k = nuova.findIndex(o => _oeChiave(o) === chiaveAperto);
+    _oeIdx = k >= 0 ? k : null;
+    if (_oeTenuto) _oeTenuto = k >= 0 ? { oe: nuova[k], ultimo: _oeTenuto.ultimo } : null;
+  }
+  console.log('✔ Ordini evento caricati dal cloud:', nuova.length);
+  return true;
 }
 
 // ─── TRADUZIONE: ordine del gestionale  ⇄  riga di Supabase ──────────────────
@@ -4493,7 +4711,7 @@ window.completaPromemoria = async function(tipo, rif, itemId, nota){
     const o = lista[Number(rif)];
     if(!o) return;
     delete o.promemoriaData; delete o.promemoriaNota; delete o.promemoriaDest;
-    DB.set('ordiniEvento', lista);
+    saveOrdiniEvento(lista, o);
   } else if (tipo === 'contatto') {
     const lista = DB.get('contatti')||[];
     const c = lista[Number(rif)];
@@ -5451,7 +5669,7 @@ function salvaOrdine() {
       _ev.dataConversione = new Date().toISOString().slice(0,10);
       _ev.ordineId = ordineToccato.id;   // v3.43: aggancio diretto all'ordine nato dalla conversione
       delete _ev.promemoriaData; delete _ev.promemoriaNota; delete _ev.promemoriaDest;
-      saveOrdiniEvento(_lev);
+      saveOrdiniEvento(_lev, _ev);
     }
   }
   window._oeConversioneNum = null;
@@ -11237,7 +11455,7 @@ async function salvaPreventivo(genera){
       const _ev = _lev.find(x => x.num === window._prevOeNum);
       if (_ev){
         if (!Array.isArray(_ev.preventivoIds)) _ev.preventivoIds = [];
-        if (!_ev.preventivoIds.includes(saved.id)){ _ev.preventivoIds.push(saved.id); saveOrdiniEvento(_lev); }
+        if (!_ev.preventivoIds.includes(saved.id)){ _ev.preventivoIds.push(saved.id); saveOrdiniEvento(_lev, _ev); }
       }
     }catch(e){ console.error('Aggancio preventivo → ordine evento:', e); }
   }
@@ -11448,7 +11666,7 @@ async function preventiviOrdineEvento(i){
   // ripulisce gli agganci a preventivi nel frattempo eliminati (così il conteggio resta giusto)
   const ids0 = Array.isArray(oe.preventivoIds) ? oe.preventivoIds : [];
   const ids = ids0.filter(id => _prevList.some(p => p.id === id));
-  if (ids.length !== ids0.length){ oe.preventivoIds = ids; saveOrdiniEvento(lev); }
+  if (ids.length !== ids0.length){ oe.preventivoIds = ids; saveOrdiniEvento(lev, oe); }
   const list = _prevList.filter(p => ids.includes(p.id)).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
   let body = `<div style="font-size:12px;color:var(--ink3);margin-bottom:10px">Preventivi per <b>${_at(oe.ragioneSociale||'—')}</b> (ordine evento <b>${_at(oe.num||'')}</b>). Non compaiono nella sezione Lead; la caparra resta registrata sull'ordine evento.</div>`;
   if (!list.length){ body += '<div style="color:var(--ink3);font-size:13px">Nessun preventivo per questo contatto. Creane uno con “Nuovo preventivo”.</div>'; }
@@ -11855,35 +12073,57 @@ async function creaOrdineEventoDaContatto(i) {
   const list = getContatti();
   const x = list[i];
   // Lista fresca dal cloud + numero = max+1 (stessa protezione anti-doppione di confermaNuovoOrdineEvento)
-  const localiNonSync = (getOrdiniEvento()||[]).filter(o=>!o._id);
-  try { await caricaOrdiniEventoDaCloud(); } catch(e) {}
+  let fresca = false;
+  try { fresca = await caricaOrdiniEventoDaCloud(); } catch(e) {}
+  if (!fresca) { alert('Non riesco a collegarmi al cloud: senza linea non posso dare il numero giusto al nuovo ordine evento (rischio doppioni).\nRiprova tra poco.'); return; }
   const oeList = getOrdiniEvento();
-  localiNonSync.forEach(o=>oeList.push(o));
   const canale = x.evento||'';
   const num = _oeProssimoNum(canale, oeList);
-  oeList.push({
+  const nuovoOe = {
     num, canale, data:new Date().toISOString().slice(0,10),
     ragioneSociale:x.nome, telefono:x.telefono, mail:x.email,
     indirizzo:x.indirizzo, cap:x.cap, citta:x.citta,
     cf:x.cf, piva:x.piva,
-    prodotti:[''], noteGenerali:x.note||'', totale:'', caparra:''
-  });
-  saveOrdiniEvento(oeList);
+    prodotti:[''], noteGenerali:x.note||'', totale:'', caparra:'',
+    _aperto: _oeIoBlocco()
+  };
+  oeList.push(nuovoOe);
+  await saveOrdiniEvento(oeList, nuovoOe);
   list[i].interesse='Cliente';
   saveContatti(list);
-  editOrdineEvento(oeList.length-1);
+  editOrdineEvento(getOrdiniEvento().indexOf(nuovoOe), { giaFresco: true });
+  _oeVerificaNumero(nuovoOe);
 }
 
 // ─── ORDINI EVENTO ────────────────────────────────────────────────────────────
 function getOrdiniEvento() { return DB.get('ordiniEvento')||[]; }
-function saveOrdiniEvento(list) { DB.set('ordiniEvento', list); }
-function saveOrdiniEvento(list) { DB.set('ordiniEvento', list); }
+// v3.65: si passa SEMPRE l'ordine modificato. Senza, salvo solo quelli mai arrivati nel
+// cloud: riscrivere gli altri sovrascriverebbe le modifiche fatte da un altro dispositivo.
+function saveOrdiniEvento(list, oe) {
+  DB.set('ordiniEvento', list);
+  if (oe) return salvaOeSingolo(oe);
+  return Promise.all((list || []).filter(o => !o._id).map(salvaOeSingolo)).then(r => r.every(Boolean));
+}
+// Copia nell'ordine i campi del form aperto (usata da Salva e da Scarica PDF)
+function _oeLeggiForm(o) {
+  if (!o || !document.getElementById('oe-rs')) return false;
+  const v = id => (document.getElementById(id) || {}).value || '';
+  o.ragioneSociale = v('oe-rs'); o.telefono = v('oe-tel'); o.mail = v('oe-mail');
+  o.indirizzo = v('oe-ind'); o.cap = v('oe-cap'); o.citta = v('oe-citta');
+  o.cf = v('oe-cf'); o.piva = v('oe-piva'); o.noteGenerali = v('oe-note');
+  o.promemoriaData = v('oe-promemoria-data'); o.promemoriaNota = v('oe-promemoria-nota');
+  o.promemoriaDest = normDest(v('oe-promemoria-dest'));
+  o.totale = v('oe-totale'); o.caparra = v('oe-caparra'); o.metodoCaparra = v('oe-metodo-caparra');
+  o.espo = !!((document.getElementById('oe-espo') || {}).checked);
+  return true;
+}
 
 // Filtri della lista Ordini Evento: tenuti in memoria e riapplicati a ogni
 // re-render (uscita da un ordine, conversione, auto-refresh), come nel Piano di produzione.
 let _oeFiltri = { q:'', stato:'', canale:'' };
 
 function renderOrdiniEvento() {
+  if (_oeTenuto) { const v = _oeTenuto.oe; _oeTenuto = null; _oeRilascia(v); }   // v3.65: lascio libero l'ordine che avevo aperto
   const list = getOrdiniEvento();
   const c = document.getElementById('oe-lista-container');
   if(!list.length) {
@@ -12003,7 +12243,7 @@ function buildOeRows(listaIdx) {
       <td class="text-mono">${o.totale?o.totale+' €':'—'}</td>
       <td class="text-mono">${o.caparra?o.caparra+' €':'—'}</td>
       <td class="text-mono" style="color:${saldo>0?'var(--red)':'var(--green)'}">${saldo>0?saldo.toLocaleString('it-IT')+' €':'✓'}</td>
-      <td>${o.espo?'<span class="badge badge-purple" style="font-size:10px" title="Venduto dall\'esposizione">🏷 ESPO</span> ':''}${statoBadge}</td>
+      <td>${(function(){ const b=_oeBloccoAltrui(o); return b?'<span class="badge badge-gray" style="font-size:10px" title="Aperto in modifica">🔒 '+_esc(b.nome||'')+'</span> ':''; })()}${o.espo?'<span class="badge badge-purple" style="font-size:10px" title="Venduto dall\'esposizione">🏷 ESPO</span> ':''}${statoBadge}</td>
       <td style="display:flex;gap:4px">
         <button class="btn btn-sm btn-ghost" onclick="editOrdineEvento(${i})">Apri</button>
         <button class="btn btn-sm btn-ghost" title="Preventivi di questo contatto fiera (non finiscono nei Lead)" onclick="preventiviOrdineEvento(${i})">📄${(o.preventivoIds&&o.preventivoIds.length)?o.preventivoIds.length:''}</button>
@@ -12069,15 +12309,18 @@ async function confermaNuovoOrdineEvento() {
   // RICARICO la lista dal cloud PRIMA di numerare: il numero nasceva dalla copia
   // locale e da telefono con cache vecchia usciva un numero doppio (successo il 04/10).
   // Gli eventuali ordini locali non ancora sincronizzati (senza _id) vengono preservati.
-  const localiNonSync = (getOrdiniEvento()||[]).filter(o=>!o._id);
-  try { await caricaOrdiniEventoDaCloud(); } catch(e) {}
+  // v3.65: se il cloud non risponde NON creo (prima la lista diventava vuota e usciva il n. 1).
+  let fresca = false;
+  try { fresca = await caricaOrdiniEventoDaCloud(); } catch(e) {}
+  if (!fresca) { alert('Non riesco a collegarmi al cloud: senza linea non posso dare il numero giusto al nuovo ordine evento (rischio doppioni).\nRiprova tra poco.'); return; }
   var list = getOrdiniEvento();
-  localiNonSync.forEach(o=>list.push(o));
   var num = _oeProssimoNum(canale, list);
   var oggi = new Date().toISOString().slice(0,10);
-  list.push({ num:num, canale:canale, data:oggi, ragioneSociale:'', telefono:'', mail:'', indirizzo:'', cap:'', citta:'', cf:'', piva:'', prodotti:[''], noteGenerali:'', totale:'', caparra:'' });
-  saveOrdiniEvento(list);
-  editOrdineEvento(list.length-1);
+  var nuovoOe = { num:num, canale:canale, data:oggi, ragioneSociale:'', telefono:'', mail:'', indirizzo:'', cap:'', citta:'', cf:'', piva:'', prodotti:[''], noteGenerali:'', totale:'', caparra:'', _aperto:_oeIoBlocco() };
+  list.push(nuovoOe);
+  await saveOrdiniEvento(list, nuovoOe);   // aspetto l'id: così il form è subito agganciato all'ordine nel cloud
+  editOrdineEvento(getOrdiniEvento().indexOf(nuovoOe), { giaFresco: true });
+  _oeVerificaNumero(nuovoOe);
 }
 
 // Correzione manuale del numero ordine evento (es. doppione nato da cache vecchia)
@@ -12089,14 +12332,23 @@ function rinominaNumeroOe(i){
   const v = t.trim();
   if (!v) { alert('Il numero non può essere vuoto.'); return; }
   if (list.some((x,j)=>j!==i && x.num===v)) { alert('Esiste già un ordine evento con il numero "'+v+'": scegline un altro.'); return; }
+  _oeLeggiForm(o);                 // v3.65: prima il ridisegno cancellava i campi non ancora salvati
   o.num = v;
-  saveOrdiniEvento(list);
+  saveOrdiniEvento(list, o);
   renderFormOrdineEvento(o, i);
+  _oeRiapplica();
+  document.getElementById('topbar-title').textContent = 'Ordine Evento — ' + o.num;
 }
 async function deleteOrdineEvento(i) {
-  if(!confirm('Eliminare questo ordine evento?')) return;
   const list = getOrdiniEvento();
   const oe = list[i];
+  if (!oe) return;
+  if (oe._id) {   // v3.65: se un altro lo sta modificando adesso, non lo elimino
+    const r = await _oeLeggiCloud(oe._id);
+    const b = r.letto && r.oe ? _oeBloccoAltrui(r.oe) : null;
+    if (b) { alert((b.nome || 'Qualcun altro') + ' sta modificando questo ordine evento adesso: non lo elimino.\nRiprova quando l\'ha chiuso.'); return; }
+  }
+  if(!confirm('Eliminare questo ordine evento?')) return;
   // Cancello prima dal cloud (se ha già un id); se fallisce, non rimuovo dallo schermo
   if (oe && oe._id) {
     const { error } = await sb.from('ordini_evento').delete().eq('id', oe._id);
@@ -12106,17 +12358,20 @@ async function deleteOrdineEvento(i) {
       return;
     }
   }
-  list.splice(i,1);
-  _cache.ordiniEvento = list;   // aggiorno la copia senza ri-sincronizzare (già cancellato sopra)
+  _oeSostituisci(oe, null);     // tolgo dalla copia senza ri-sincronizzare (già cancellato sopra)
   renderOrdiniEvento();
 }
 
 let _oeIdx = null;
 
-function editOrdineEvento(i) {
+// v3.65: apre l'ordine leggendo la versione FRESCA dal cloud (non la copia magari vecchia del
+// telefono). Se un altro ce l'ha in mano → sola lettura; altrimenti lo prende in mano lui.
+async function editOrdineEvento(i, opz) {
+  opz = opz || {};
+  let o = getOrdiniEvento()[i];
+  if (!o) return;
+  if (_oeTenuto && _oeTenuto.oe !== o) { const v = _oeTenuto.oe; _oeTenuto = null; _oeRilascia(v); }
   _oeIdx = i;
-  var list = getOrdiniEvento();
-  var o = list[i];
 
   // Attiva la pagina direttamente senza passare per nav()
   document.querySelectorAll('.page').forEach(function(p){p.classList.remove('active')});
@@ -12125,17 +12380,103 @@ function editOrdineEvento(i) {
   closeSidebar();
 
   document.getElementById('topbar-title').textContent = 'Ordine Evento — '+o.num;
+  // I pulsanti agiscono sull'ordine aperto ADESSO (_oeIdx), non su un indice fissato all'apertura
   document.getElementById('topbar-actions').innerHTML =
     '<button class="btn" onclick="renderOrdiniEvento();document.getElementById(\'topbar-title\').textContent=\'Ordini Evento\'">&#8592; Lista</button> ' +
-    '<button class="btn" onclick="stampaOrdineEvento('+i+')">&#8595; Scarica PDF</button> ' +
-    '<button class="btn" onclick="convertiInOrdine('+i+')" style="background:var(--green-bg);border-color:var(--green);color:var(--green)">&#8644; Converti in ordine</button> ' +
-    '<button class="btn btn-primary" onclick="salvaOrdineEvento()">Salva</button>';
+    '<button class="btn" onclick="oeAzione(\'pdf\')">&#8595; Scarica PDF</button> ' +
+    '<button class="btn" data-oe-mod onclick="oeAzione(\'converti\')" style="background:var(--green-bg);border-color:var(--green);color:var(--green)">&#8644; Converti in ordine</button> ' +
+    '<button class="btn btn-primary" data-oe-mod onclick="oeAzione(\'salva\')">Salva</button>';
 
   renderFormOrdineEvento(o, i);
+  if (o._id && (!opz.giaFresco || opz.forza) && !_oeDaSalvare.has(o)) {
+    _oeImpostaModifica(false, 'attesa');
+    const r = await _oeLeggiCloud(o._id);
+    if (_oeIdx !== i || getOrdiniEvento()[i] !== o) return;          // nel frattempo ha aperto altro
+    if (!r.letto) { _oeTenuto = null; _oeImpostaModifica(true, 'offline'); return; }
+    if (!r.oe) {
+      alert('Questo ordine evento è stato eliminato da qualcun altro.');
+      _oeSostituisci(o, null); renderOrdiniEvento();
+      document.getElementById('topbar-title').textContent = 'Ordini Evento';
+      return;
+    }
+    _oeSostituisci(o, r.oe); o = r.oe;
+    _oeBasi.set(o, JSON.parse(JSON.stringify(o)));
+    renderFormOrdineEvento(o, i);
+    document.getElementById('topbar-title').textContent = 'Ordine Evento — '+o.num;
+  }
+  const altrui = _oeBloccoAltrui(o);
+  if (altrui && !opz.forza) { _oeImpostaModifica(false, 'bloccato', altrui); return; }
+  // lo prendo in mano
+  o._aperto = _oeIoBlocco(o._aperto);
+  _oeTenuto = { oe: o, ultimo: Date.now() };
+  _oeImpostaModifica(true);
+  if (o._id) {
+    const r = await _oeInFila(o, { avvisaErrore: false, presa: true });
+    if (!r.ok && !r.conflitto && getOrdiniEvento()[_oeIdx] === o) _oeImpostaModifica(true, 'offline');
+  }
 }
 
-function convertiInOrdine(i) {
+// Form modificabile o in sola lettura, con l'avviso in cima
+function _oeImpostaModifica(si, motivo, b) {
+  _oeModificabile = !!si;
+  _oeBanner = motivo ? { motivo: motivo, blocco: b } : null;
+  const c = document.getElementById('oe-lista-container');
+  if (!c || !document.getElementById('oe-rs')) return;
+  const v = document.getElementById('oe-banner'); if (v) v.remove();
+  c.querySelectorAll('input,textarea,select,button').forEach(function (el) {
+    if ((el.getAttribute('onclick') || '').indexOf('renderOrdiniEvento') >= 0) return;   // «← Lista» sempre attivo
+    if (!si) { if (!el.disabled) { el.disabled = true; el.dataset.oeRo = '1'; } }
+    else if (el.dataset.oeRo) { el.disabled = false; delete el.dataset.oeRo; }
+  });
+  document.querySelectorAll('#topbar-actions [data-oe-mod]').forEach(function (x) { x.style.display = si ? '' : 'none'; });
+  let html = '', colore = 'var(--amber-bg,#FFF4D6)';
+  if (motivo === 'attesa') html = '⏳ Controllo se qualcun altro lo sta modificando…';
+  else if (motivo === 'bloccato' && b) {
+    const ora = new Date(b.da || b.il).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    const stesso = b.email && window.__UTENTE_EMAIL__ && String(b.email).toLowerCase() === String(window.__UTENTE_EMAIL__).toLowerCase();
+    html = '<div style="flex:1 1 220px">🔒 <b>' + _esc(stesso ? 'Lo hai aperto su un altro dispositivo' : (b.nome || 'Qualcun altro') + ' lo sta modificando') + '</b> (dalle ' + ora + ').<br>' +
+           '<span style="font-size:12px">Puoi guardarlo ma non modificarlo finché non lo chiude. Se resta chiuso per 3 minuti si sblocca da solo.</span></div>' +
+           '<button class="btn btn-sm" onclick="oeAzione(\'riprova\')">↻ Riprova</button>' +
+           '<button class="btn btn-sm" onclick="oeAzione(\'sblocca\')">Sblocca comunque</button>';
+  } else if (motivo === 'offline') html = '⚠ <b>Senza connessione:</b> non posso sapere se qualcun altro lo sta modificando. Puoi scrivere, ma controlla che dopo Salva compaia «salvato».';
+  if (!html) return;
+  const d = document.createElement('div');
+  d.id = 'oe-banner'; d.setAttribute('role', 'status');
+  d.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin-bottom:12px;border-radius:10px;font-size:13px;line-height:1.4;border:1px solid var(--amber,#E0A800);background:' + colore;
+  d.innerHTML = html;
+  c.prepend(d);
+}
+function _oeRiapplica() { _oeImpostaModifica(_oeModificabile, _oeBanner && _oeBanner.motivo, _oeBanner && _oeBanner.blocco); }
+
+window.oeAzione = function (a) {
+  const i = _oeIdx;
+  if (i === null) return;
+  if (a === 'pdf') return stampaOrdineEvento(i);
+  if (a === 'salva') return salvaOrdineEvento();
+  if (a === 'converti') return convertiInOrdine(i);
+  if (a === 'riprova') return editOrdineEvento(i);
+  if (a === 'sblocca') {
+    const b = _oeBloccoAltrui(getOrdiniEvento()[i]);
+    if (b && !confirm('Sbloccare l\'ordine e modificarlo tu?\n\nSe ' + (b.nome || 'l\'altra persona') + ' sta davvero scrivendo, quello che non ha ancora salvato NON verrà salvato: riceverà un avviso con i dati da ricopiare.')) return;
+    return editOrdineEvento(i, { forza: true });
+  }
+};
+
+async function convertiInOrdine(i) {
   var list = getOrdiniEvento();
+  if (!list[i]) return;
+  // v3.65: dalla lista (o in sola lettura) rileggo l'ordine dal cloud e non lo converto se un altro ce l'ha in mano
+  const inMano = _oeFormAperto() && _oeTenuto && _oeTenuto.oe === list[i] && _oeModificabile;
+  if (!inMano && list[i]._id) {
+    const r = await _oeLeggiCloud(list[i]._id);
+    if (r.letto && !r.oe) { alert('Questo ordine evento è stato eliminato da qualcun altro.'); _oeSostituisci(list[i], null); renderOrdiniEvento(); return; }
+    if (r.letto) {
+      const b = _oeBloccoAltrui(r.oe);
+      if (b) { alert((b.nome || 'Qualcun altro') + ' sta modificando questo ordine evento adesso: aspetta che lo chiuda, poi convertilo.'); return; }
+      _oeSostituisci(list[i], r.oe);
+      list = getOrdiniEvento();
+    }
+  }
 
   // Salva sempre i campi visibili nel DOM (se siamo nel form OE), per non perdere modifiche non salvate
   var campi = {
@@ -12149,9 +12490,9 @@ function convertiInOrdine(i) {
   };
   Object.keys(campi).forEach(function(id) {
     var el = document.getElementById(id);
-    if(el && el.value) list[i][campi[id]] = el.value;
+    if(inMano && el && el.value) list[i][campi[id]] = el.value;
   });
-  saveOrdiniEvento(list);
+  if (inMano) saveOrdiniEvento(list, list[i]);   // dalla lista non c'è niente di nuovo da salvare
 
   var oe = list[i];
 
@@ -12241,7 +12582,7 @@ function renderFormOrdineEvento(o, i) {
   document.getElementById('oe-lista-container').innerHTML = `
   <div class="card">
     <div class="form-section-title">Anagrafica cliente</div>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px">
       <span style="font-size:13px;color:var(--ink2)">Evento:</span>
       <span class="badge badge-accent">${o.canale||'—'}</span>
       <span style="font-family:var(--mono);font-size:13px;font-weight:600;color:var(--accent)">${o.num}</span>
@@ -12342,14 +12683,19 @@ function updateOeProdotto(pi, val) {
   const list = getOrdiniEvento();
   if(_oeIdx===null||!list[_oeIdx]) return;
   list[_oeIdx].prodotti[pi] = val;
-  saveOrdiniEvento(list);
+  DB.set('ordiniEvento', list);
+  // v3.65: prima partiva un salvataggio dell'intera lista a OGNI tasto premuto
+  const oe = list[_oeIdx];
+  clearTimeout(updateOeProdotto._t);
+  updateOeProdotto._oe = oe;
+  updateOeProdotto._t = setTimeout(() => { updateOeProdotto._t = null; salvaOeSingolo(oe); }, 1200);
 }
 
 function addOeProdotto() {
   const list = getOrdiniEvento();
   if(_oeIdx===null||!list[_oeIdx]) return;
   list[_oeIdx].prodotti.push('');
-  saveOrdiniEvento(list);
+  saveOrdiniEvento(list, list[_oeIdx]);
   const pi = list[_oeIdx].prodotti.length-1;
   const container = document.getElementById('oe-prodotti-list');
   const div = document.createElement('div');
@@ -12365,40 +12711,53 @@ function removeOeProdotto(pi) {
   const list = getOrdiniEvento();
   if(_oeIdx===null||!list[_oeIdx]) return;
   if(list[_oeIdx].prodotti.length<=1) return;
+  _oeLeggiForm(list[_oeIdx]);       // v3.65: prima il ridisegno cancellava i campi non ancora salvati
   list[_oeIdx].prodotti.splice(pi,1);
-  saveOrdiniEvento(list);
-  editOrdineEvento(_oeIdx);
+  saveOrdiniEvento(list, list[_oeIdx]);
+  renderFormOrdineEvento(list[_oeIdx], _oeIdx);
+  _oeRiapplica();
 }
 
-function salvaOrdineEvento() {
+async function salvaOrdineEvento() {
   const list = getOrdiniEvento();
   if(_oeIdx===null||!list[_oeIdx]) return;
-  list[_oeIdx].ragioneSociale = document.getElementById('oe-rs').value;
-  list[_oeIdx].telefono = document.getElementById('oe-tel').value;
-  list[_oeIdx].mail = document.getElementById('oe-mail').value;
-  list[_oeIdx].indirizzo = document.getElementById('oe-ind').value;
-  list[_oeIdx].cap = (document.getElementById('oe-cap')||{}).value||'';
-  list[_oeIdx].citta = (document.getElementById('oe-citta')||{}).value||'';
-  list[_oeIdx].cf = document.getElementById('oe-cf').value;
-  list[_oeIdx].piva = document.getElementById('oe-piva').value;
-  list[_oeIdx].noteGenerali = document.getElementById('oe-note').value;
-  list[_oeIdx].promemoriaData = (document.getElementById('oe-promemoria-data')||{}).value||'';
-  list[_oeIdx].promemoriaNota = (document.getElementById('oe-promemoria-nota')||{}).value||'';
-  list[_oeIdx].promemoriaDest = normDest((document.getElementById('oe-promemoria-dest')||{}).value);
-  list[_oeIdx].totale = document.getElementById('oe-totale').value;
-  list[_oeIdx].caparra = document.getElementById('oe-caparra').value;
-  list[_oeIdx].metodoCaparra = (document.getElementById('oe-metodo-caparra')||{}).value||'';
-  list[_oeIdx].espo = !!((document.getElementById('oe-espo')||{}).checked);
-  saveOrdiniEvento(list);
-  nav('ordini-evento', document.querySelectorAll('.nav-item')[1]);
-  renderOrdiniEvento();
-  document.getElementById('topbar-title').textContent = 'Ordini Evento';
+  const oe = list[_oeIdx];
+  if (!_oeModificabile) { alert('Questo ordine è aperto in sola lettura: non lo salvo.'); return; }
+  _oeLeggiForm(oe);
+  clearTimeout(updateOeProdotto._t); updateOeProdotto._t = null;   // i prodotti partono insieme al resto
+  const presa = oe._aperto;
+  if (_oeTenuto && _oeTenuto.oe === oe) _oeTenuto = null;
+  if (oe._aperto && oe._aperto.disp === OE_DISP) delete oe._aperto;  // chiudendo lo lascio libero per gli altri
+  // v3.65: aspetto la risposta del cloud. Se non arriva resto nel form con i dati scritti
+  // (prima si tornava alla lista e, riaprendo, si ripartiva dalla copia vecchia del cloud).
+  const btn = document.querySelector('#topbar-actions [data-oe-mod].btn-primary');
+  if (btn) { btn.disabled = true; btn.textContent = 'Salvo…'; }
+  const r = await _oeInFila(oe, {});
+  const ancoraQui = _oeFormAperto() && getOrdiniEvento()[_oeIdx] === oe;
+  if (r.ok) {
+    _toastOe('✓ Ordine evento ' + (oe.num || '') + ' salvato');
+    if (ancoraQui) {
+      nav('ordini-evento', document.querySelectorAll('.nav-item')[1]);
+      renderOrdiniEvento();
+      document.getElementById('topbar-title').textContent = 'Ordini Evento';
+    }
+    return;
+  }
+  if (r.conflitto) return;                 // l'avviso e la versione aggiornata li ha già mostrati il controllo conflitti
+  if (ancoraQui) {                         // rete assente: resto qui, ancora in mano mia
+    if (presa) { oe._aperto = presa; _oeTenuto = { oe: oe, ultimo: Date.now() }; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Salva'; }
+  }
 }
 
 function stampaOrdineEvento(i) {
   const list = getOrdiniEvento();
   const o = list[i];
   if(!o) return;
+  if (i === _oeIdx && _oeModificabile && _oeTenuto && _oeTenuto.oe === o && _oeLeggiForm(o)) {   // v3.65: form aperto → salvo prima quello che vedi
+    clearTimeout(updateOeProdotto._t); updateOeProdotto._t = null;
+    saveOrdiniEvento(list, o).then(ok => { if (ok) _toastOe('✓ Ordine evento ' + (o.num || '') + ' salvato'); });
+  }
   const tot = parseFloat(o.totale)||0;
   const cap = parseFloat(o.caparra)||0;
   const saldo = Math.max(0, tot-cap);
@@ -12541,7 +12900,7 @@ window.aggiornaTuttoDalCloud = async function(silenzioso){
     if(document.querySelector('.pv-ov')) return true;         // editor preventivo aperto
     var np = document.getElementById('page-nuovo-ordine');
     if(np && np.classList.contains('active')) return true;    // form Nuovo ordine / Modifica ordine
-    if(document.getElementById('oe-rs')) return true;         // form Ordine Evento aperto
+    if(_oeFormAperto()) return true;                          // form Ordine Evento aperto (v3.65: e visibile, non solo rimasto nel DOM)
     var ae = document.activeElement;
     if(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return true;  // sta scrivendo in un campo
     return false;
@@ -12570,7 +12929,7 @@ function _riRenderPaginaCorrente(){
   else if(p==='prodotti') renderProdotti();
   else if(p==='accessori-listino') renderAccessoriListino();
   else if(p==='impostazioni') renderImpostazioni();
-  else if(p==='ordini-evento') renderOrdiniEvento();
+  else if(p==='ordini-evento'){ if(!document.getElementById('oe-rs')) renderOrdiniEvento(); }   // v3.65: form aperto → non lo cancello
   else if(p==='contatti') renderContatti();
   else if(p==='timbrature') renderTimbratureCloud();
   // 'nuovo-ordine': volutamente NON ridisegnato, per non perdere ciò che stai scrivendo nel form
