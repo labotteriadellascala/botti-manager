@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: incassi collegati agli ordini (🔗 Abbina ordini e 🔗 sulla riga), avanti e indietro tra riga e ordine. Fatture: numerazione unica con Aruba (chiede l'ultimo numero emesso su Aruba), controllo codice fiscale e P.IVA, «Già fatta su Aruba», «non caricata»">v3.67 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: copia di cortesia stampabile (PDF) letta dal file XML — si apre insieme al download e col pulsante 📄 PDF su ogni fattura">v3.68 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.67';
+window.APP_VERSION = '3.68';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2215,6 +2215,66 @@ function fattScaricaXml(xml, numero, anno){
   document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},400);
 }
 
+
+// ── Copia di cortesia stampabile (v3.68) ──
+// Letta DAL FILE XML (non dai dati dell'ordine): mostra esattamente ciò che si carica su Aruba.
+// w = finestra già aperta nel clic (altrimenti il blocco popup la ferma dopo un'attesa).
+function fattCopiaCortesia(xml, w){
+  w = w || window.open('', '_blank');
+  if(!w){ alert('Il browser ha bloccato la finestra di stampa: consenti i popup per il gestionale.'); return; }
+  let doc;
+  try{ doc = new DOMParser().parseFromString(String(xml||''), 'application/xml'); if(doc.getElementsByTagName('parsererror').length) throw new Error('XML non leggibile'); }
+  catch(e){ w.document.write('<p style="font-family:sans-serif">Non riesco a leggere l\'XML: '+_esc(e.message)+'</p>'); w.document.close(); return; }
+  const q = (el, tag) => { const x = el && el.getElementsByTagName(tag)[0]; return x ? x.textContent.trim() : ''; };
+  const sez = tag => doc.getElementsByTagName(tag)[0];
+  const eur = v => (Number(v)||0).toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+  const dmy = s => { const p=String(s||'').split('-'); return p.length===3 ? p[2]+'/'+p[1]+'/'+p[0] : (s||''); };
+  const MP = { MP01:'Contanti', MP02:'Assegno', MP05:'Bonifico', MP08:'Carta di pagamento (POS)' };
+  const TD = { TD01:'Fattura', TD02:'Acconto/anticipo su fattura', TD04:'Nota di credito' };
+  const anag = el => { const d=q(el,'Denominazione'); return d || (q(el,'Nome')+' '+q(el,'Cognome')).trim(); };
+  const sede = el => { const s=el && el.getElementsByTagName('Sede')[0]; if(!s) return '';
+    return _esc((q(s,'Indirizzo')+' '+q(s,'NumeroCivico')).trim())+'<br>'+_esc((q(s,'CAP')+' '+q(s,'Comune')+(q(s,'Provincia')?' ('+q(s,'Provincia')+')':'')).trim()); };
+  const ids = el => { const piva=q(el && el.getElementsByTagName('IdFiscaleIVA')[0],'IdCodice'), cf=q(el,'CodiceFiscale');
+    return (piva?'P.IVA '+_esc(piva):'')+(piva&&cf?' · ':'')+(cf?'C.F. '+_esc(cf):''); };
+  const ced = sez('CedentePrestatore'), ces = sez('CessionarioCommittente'), gen = sez('DatiGeneraliDocumento');
+  const rea = sez('IscrizioneREA');
+  const linee = [...doc.getElementsByTagName('DettaglioLinee')].map(l=>`<tr>
+      <td>${_esc(q(l,'Descrizione'))}</td><td class="n">${(Number(q(l,'Quantita'))||1).toLocaleString('it-IT')}</td>
+      <td class="n">${eur(q(l,'PrezzoUnitario'))}</td><td class="n">${(Number(q(l,'AliquotaIVA'))||0).toLocaleString('it-IT')}%</td><td class="n">${eur(q(l,'PrezzoTotale'))}</td></tr>`).join('');
+  const riep = [...doc.getElementsByTagName('DatiRiepilogo')].map(r=>`<tr><td>IVA ${(Number(q(r,'AliquotaIVA'))||0).toLocaleString('it-IT')}%</td><td class="n">${eur(q(r,'ImponibileImporto'))}</td><td class="n">${eur(q(r,'Imposta'))}</td></tr>`).join('');
+  const pag = [...doc.getElementsByTagName('DettaglioPagamento')].map(p=>`${_esc(MP[q(p,'ModalitaPagamento')]||q(p,'ModalitaPagamento'))} — ${eur(q(p,'ImportoPagamento'))}`).join('<br>');
+  const td = q(gen,'TipoDocumento'), numero = q(gen,'Numero');
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Fattura ${_esc(numero)}</title>
+  <style>@page{size:A4;margin:16mm} body{font-family:'Segoe UI',Arial,sans-serif;color:#1C1A16;font-size:10.5pt;margin:0}
+  .barra{background:#FFF6D6;border:1px solid #E8C860;padding:6px 10px;font-size:9pt;margin-bottom:14px}
+  .top{display:flex;justify-content:space-between;gap:20px;margin-bottom:16px} .box{flex:1} .box h4{margin:0 0 4px;font-size:8.5pt;color:#8C8578;letter-spacing:.06em;text-transform:uppercase}
+  .doc{border:1px solid #1C1A16;padding:8px 12px;margin-bottom:14px;display:flex;gap:28px;flex-wrap:wrap} .doc b{font-size:12pt}
+  table{width:100%;border-collapse:collapse;margin-bottom:12px} th{text-align:left;font-size:8.5pt;color:#8C8578;border-bottom:1.5px solid #1C1A16;padding:5px 4px;text-transform:uppercase}
+  td{padding:6px 4px;border-bottom:1px solid #ddd;vertical-align:top} .n{text-align:right;white-space:nowrap}
+  .tot{display:flex;justify-content:flex-end} .tot table{width:auto;min-width:280px} .tot .g td{font-weight:700;font-size:12pt;border-top:1.5px solid #1C1A16}
+  .piede{margin-top:18px;font-size:8.5pt;color:#8C8578} .noprint{margin-bottom:10px} @media print{.noprint{display:none}}</style></head><body>
+  <div class="noprint"><button onclick="window.print()" style="font-size:13px;padding:6px 12px;cursor:pointer">🖨 Stampa / Salva PDF</button></div>
+  <div class="barra"><b>Copia di cortesia</b> — il documento valido ai fini fiscali è il file XML trasmesso tramite il Sistema di Interscambio (SDI).</div>
+  <div class="top">
+    <div class="box"><h4>Fornitore</h4><b>${_esc(anag(ced))}</b><br>${sede(ced)}<br>${ids(ced)}${rea?'<br>REA '+_esc(q(rea,'Ufficio'))+' '+_esc(q(rea,'NumeroREA')):''}${q(ced,'Email')?'<br>'+_esc(q(ced,'Email')):''}</div>
+    <div class="box"><h4>Cliente</h4><b>${_esc(anag(ces))}</b><br>${sede(ces)}<br>${ids(ces)}</div>
+  </div>
+  <div class="doc"><div>${_esc(TD[td]||td)} (${_esc(td)})</div><div>Numero <b>${_esc(numero)}</b></div><div>Data <b>${_esc(dmy(q(gen,'Data')))}</b></div></div>
+  ${q(gen,'Causale')?'<div style="margin-bottom:10px"><span style="color:#8C8578;font-size:8.5pt;text-transform:uppercase">Causale</span><br>'+_esc(q(gen,'Causale'))+'</div>':''}
+  <table><thead><tr><th>Descrizione</th><th class="n">Q.tà</th><th class="n">Prezzo unit.</th><th class="n">IVA</th><th class="n">Importo</th></tr></thead><tbody>${linee}</tbody></table>
+  <div class="tot"><table><thead><tr><th>Riepilogo</th><th class="n">Imponibile</th><th class="n">Imposta</th></tr></thead><tbody>${riep}
+    <tr class="g"><td>Totale documento</td><td></td><td class="n">${eur(q(gen,'ImportoTotaleDocumento'))}</td></tr></tbody></table></div>
+  ${pag?'<div><span style="color:#8C8578;font-size:8.5pt;text-transform:uppercase">Pagamento</span><br>'+pag+'</div>':''}
+  <div class="piede">Regime fiscale ${_esc(q(ced,'RegimeFiscale'))} · Codice destinatario ${_esc(q(sez('DatiTrasmissione'),'CodiceDestinatario'))}</div>
+  </body></html>`;
+  try{ w.document.open(); w.document.write(html); w.document.close(); }catch(e){}
+}
+window.fattPdf = function(fid){
+  const xml = (window._fattXml||{})[fid];
+  if(!xml){ alert('XML della fattura non trovato: premi Aggiorna e riprova.'); return; }
+  fattCopiaCortesia(xml);
+};
+
 // ── Card nel form ordine ──
 window.renderFattCard = async function(oid){
   const body=document.getElementById('fatt-card-body'); if(!body) return;
@@ -2223,6 +2283,7 @@ window.renderFattCard = async function(oid){
   try{ fatture = await fattPerOrdine(oid); }
   catch(e){ body.innerHTML='<span style="color:var(--red)">Errore nel leggere le fatture: '+_esc((e&&e.message)||e)+'</span>'; return; }
   const valide = fatture.filter(f=>f.stato!=='annullata');
+  window._fattXml = window._fattXml || {}; fatture.forEach(f=>{ if(f.xml) window._fattXml[String(f.id)] = f.xml; });
   const aruba = o.fattureAruba||[];
   const chiaviFatturate = new Set(valide.map(f=>f.pagamento_key).filter(Boolean));
   const arubaPerChiave = new Map(aruba.map(f=>[f.key,f]));
@@ -2235,7 +2296,7 @@ window.renderFattCard = async function(oid){
       <span style="font-size:11px;color:var(--ink3)">${_esc(f.data||'')}</span>
       <span style="font-family:var(--mono)">${fmt(f.totale)} €</span>
       <span style="font-size:10px;color:var(--ink3)">${ann?'non caricata su Aruba':_esc(f.stato||'')}</span>
-      <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${ann?'':`<button class="btn btn-sm" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))}, ${Number(f.numero)||0}, ${Number(f.anno)||0})'>↓ riscarica XML</button>`}${f.stato==='generata'?`<button class="btn btn-sm btn-ghost" title="Solo se NON hai caricato questo XML su Aruba: la fattura viene segnata come non usata e il numero torna libero" onclick="fattAnnullaGenerata('${oid}','${_esc(String(f.id))}')">✕ non caricata</button>`:''}</span>
+      <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${ann?'':`<button class="btn btn-sm" title="Copia di cortesia stampabile, letta dal file XML" onclick="fattPdf('${_esc(String(f.id))}')">📄 PDF</button><button class="btn btn-sm" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))}, ${Number(f.numero)||0}, ${Number(f.anno)||0})'>↓ riscarica XML</button>`}${f.stato==='generata'?`<button class="btn btn-sm btn-ghost" title="Solo se NON hai caricato questo XML su Aruba: la fattura viene segnata come non usata e il numero torna libero" onclick="fattAnnullaGenerata('${oid}','${_esc(String(f.id))}')">✕ non caricata</button>`:''}</span>
     </div>`;
   }).join('') : '<div style="color:var(--ink3)">Nessuna fattura generata dal gestionale per questo ordine.</div>';
   const righePag = pag.map((p,idx)=>{
@@ -2368,7 +2429,7 @@ window.fattDopoNumero = async function(){
       <div><b>Cliente:</b> ${_esc(P.cliente.denominazione)} — ${_esc(P.cliente.codiceFiscale||P.cliente.partitaIva)}</div>
       <div><b>Descrizione:</b> ${_esc(fattSanifica(P.descrizione))}</div>
       <div style="font-family:var(--mono);margin-top:6px">Imponibile ${fmt(gen.imponibile)} € · IVA 22% ${fmt(gen.imposta)} € · <b>Totale ${fmt(gen.totale)} €</b></div>
-      <div style="font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.5">Metodo ${_esc(P.metodo)} → ${_esc(P.mp)}. Confermando, la fattura viene <b>registrata nel gestionale</b> e scarichi l'XML. Poi su Aruba: carica il file, controlla l'anteprima e inviala. Se poi NON la carichi, premi «✕ non caricata» sulla fattura, così il numero torna libero.</div>
+      <div style="font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.5">Metodo ${_esc(P.metodo)} → ${_esc(P.mp)}. Confermando, la fattura viene <b>registrata nel gestionale</b>, scarichi l'XML e si apre la <b>copia di cortesia</b> da stampare o salvare in PDF. Poi su Aruba: carica il file, controlla l'anteprima e inviala. Se poi NON la carichi, premi «✕ non caricata» sulla fattura, così il numero torna libero.</div>
     </div>`, [
     {label:'Annulla', action:'closeModal();'},
     {label:'✓ Conferma e scarica XML', action:'fattConferma()', primary:true},
@@ -2378,6 +2439,9 @@ window.fattDopoNumero = async function(){
 window.fattConferma = async function(){
   const p=_fattPend; if(!p||!p.gen) return;
   _fattPend=null;
+  // la finestra della copia di cortesia va aperta SUBITO, nel clic: dopo l'attesa il browser la bloccherebbe
+  const w = window.open('', '_blank');
+  if(w){ try{ w.document.write('<p style="font-family:sans-serif;padding:20px">Preparo la copia di cortesia…</p>'); }catch(e){} }
   try{
     const { error } = await sb.from('botti_fatture').insert({
       anno:p.anno, numero:p.numero, numero_completo:p.numeroDoc, data:p.gen.dataDoc,
@@ -2392,9 +2456,10 @@ window.fattConferma = async function(){
     }
     try{ localStorage.setItem('botti_fatt_ultimo_'+p.anno, p.numeroDoc); }catch(e){}
     fattScaricaXml(p.gen.xml, p.numero, p.anno);
+    fattCopiaCortesia(p.gen.xml, w);
     closeModal();
     renderFattCard(p.oid);
-  }catch(e){ alert('Salvataggio fattura FALLITO (nessun numero consumato se la riga non è stata scritta): '+((e&&e.message)||e)); }
+  }catch(e){ if(w){ try{ w.close(); }catch(_){} } alert('Salvataggio fattura FALLITO (nessun numero consumato se la riga non è stata scritta): '+((e&&e.message)||e)); }
 };
 
 window.fattPagamento = function(oid, idx){
