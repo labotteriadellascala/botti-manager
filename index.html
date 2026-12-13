@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini evento: niente più dati persi né sovrascritti. Si salva solo l'ordine modificato; un ordine aperto da un altro si vede in sola lettura; il PDF salva prima i dati a schermo.">v3.65 — 12/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro Finanziario: pulsante «Abbina Amazon» — carica il report ordini di Amazon Business e la descrizione delle righe Amazon diventa il nome del prodotto (la causale della banca va nelle Note).">v3.66 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.65';
+window.APP_VERSION = '3.66';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -13782,6 +13782,16 @@ function skeleton(){
        <div id="fi-preview" style="margin-top:12px"></div>
        <div id="fi-go" style="display:none;margin-top:12px"></div>
      </div>
+     <div class="card" id="fin-amz" style="display:none;margin-bottom:14px">
+       <div style="font-family:var(--serif);font-size:15px;font-weight:600;margin-bottom:6px">🛒 Abbina Amazon</div>
+       <div style="font-size:12px;color:var(--ink2);margin-bottom:10px;line-height:1.45">Carica il <b>report degli ordini</b> scaricato da Amazon Business (CSV o Excel). Le righe Amazon del Registro vengono abbinate agli ordini — col numero d'ordine se è scritto nella causale, altrimenti con lo <b>stesso importo</b> e una <b>data vicina</b> — e la descrizione diventa il <b>nome del prodotto</b>, così scegli la categoria. La causale della banca non si perde: va nelle Note.</div>
+       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+         <input type="file" id="amz-file" accept=".csv,.txt,.xlsx,.xls,text/csv" style="font-size:12px;max-width:100%">
+         <button class="btn btn-ghost btn-sm" onclick="finToggleAmazon(false)">Chiudi</button>
+       </div>
+       <div id="amz-map" style="display:none;margin-top:12px"></div>
+       <div id="amz-res" style="margin-top:12px"></div>
+     </div>
      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
        <input type="text" id="mov-search" placeholder="Cerca in tutti i campi…" oninput="finFilter()" style="flex:1;min-width:180px;max-width:300px;padding:7px 10px;border:1px solid var(--border2);border-radius:var(--radius);background:#fff;font-size:13px">
        <select id="mov-f-tipo" onchange="finFilter()" style="padding:7px 10px;border:1px solid var(--border2);border-radius:var(--radius);background:#fff;font-size:13px"><option value="">Tutti i tipi</option><option>Entrata</option><option>Uscita</option></select>
@@ -13831,7 +13841,7 @@ window.renderFinanze = function(){
   if(!FIN_LOADED){ const r=document.getElementById('fin-root'); if(r) r.innerHTML='<div style="padding:46px;text-align:center;color:var(--ink3)">Carico dal cloud…</div>'; caricaFinanzeDaCloud().then(()=>renderFinanze()); return; }
   if(!FIN_UNLOCKED){ PENDING='finanze'; renderPinGate('fin-root'); return; }
   const act = document.getElementById('topbar-actions');
-  if(act){ act.style.display=''; act.innerHTML = `<button class="btn btn-primary" id="fin-act-nuovo" onclick="finToggleForm(true)">+ Nuovo movimento</button> <button class="btn btn-sm" id="fin-act-import" onclick="finToggleImport(true)" style="border-color:var(--border2);color:var(--ink2)">⇩ Importa</button>`; }
+  if(act){ act.style.display=''; act.innerHTML = `<button class="btn btn-primary" id="fin-act-nuovo" onclick="finToggleForm(true)">+ Nuovo movimento</button> <button class="btn btn-sm" id="fin-act-import" onclick="finToggleImport(true)" style="border-color:var(--border2);color:var(--ink2)">⇩ Importa</button> <button class="btn btn-sm" id="fin-act-amz" onclick="finToggleAmazon(true)" style="border-color:var(--border2);color:var(--ink2)" title="Abbina le righe Amazon del Registro agli ordini del report Amazon Business: la descrizione diventa il nome del prodotto">🛒 Abbina Amazon</button>`; }
   if(!BUILT) skeleton();
   _finScrollbarInit();
   finTab(TAB);
@@ -14584,6 +14594,189 @@ window.finDoImport = function(){
   const saldoN = impDataRows().filter(isSaldoRow).length;
   const nCarta = rows.filter(r=>r.carta).length;
   alert('Importate '+added+' righe (in giallo, da verificare)'+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
+};
+// ─── ABBINA AMAZON (v3.66) ────────────────────────────────────────────────────
+// Dopo aver importato l'estratto conto, Andrea carica il report ordini di Amazon Business:
+// ogni riga Amazon del Registro (causale con AMZN/AMAZON, non ancora abbinata) viene
+// abbinata a un ordine — per numero d'ordine se è nella causale (sicuro), altrimenti per
+// importo uguale al centesimo e data vicina (da -5 a +20 giorni). Se più ordini vanno bene
+// NON sceglie a caso: lo chiede. Applicando: descrizione = nome del prodotto, la causale
+// della banca va nelle Note, e la riga ricorda l'ordine (m.amazonOrdine) per non rifarla.
+const AMZ_RE_ORD = /\b(\d{3}-\d{7}-\d{7})\b/;
+const AMZ_MESI = {gen:1,feb:2,mar:3,apr:4,mag:5,giu:6,lug:7,ago:8,set:9,ott:10,nov:11,dic:12,jan:1,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,dec:12};
+let AMZ = { righe: [], head: [], usa: false, ordini: [], proposte: [] };
+
+window.finToggleAmazon = function(show){
+  const p=document.getElementById('fin-amz'); if(!p) return;
+  if(show===false){ p.style.display='none'; return; }
+  p.style.display = (p.style.display==='none')?'':'none';
+  if(p.style.display===''){ const n=load().filter(amzRigaCandidata).length;
+    document.getElementById('amz-res').innerHTML = '<div style="font-size:12px;color:var(--ink3)">Righe Amazon nel Registro ancora da abbinare: <b>'+n+'</b></div>'; }
+};
+function amzRigaCandidata(m){ return !m.amazonOrdine && /amzn|amazon/i.test((m.descrizione||'')+' '+(m.note||'')); }
+// CSV vero (virgolette, virgole dentro i titoli), delimitatore rilevato dalla prima riga
+function amzCsv(txt){
+  txt = String(txt||'').replace(/^\uFEFF/,'');
+  const prima = txt.split(/\r?\n/)[0]||'';
+  const conta = c => prima.split(c).length-1;
+  const d = [',',';','\t'].sort((a,b)=>conta(b)-conta(a))[0];
+  const out=[]; let r=[], c='', q=false;
+  for(let i=0;i<txt.length;i++){
+    const ch=txt[i];
+    if(q){ if(ch==='"'){ if(txt[i+1]==='"'){ c+='"'; i++; } else q=false; } else c+=ch; }
+    else if(ch==='"') q=true;
+    else if(ch===d){ r.push(c); c=''; }
+    else if(ch==='\n'||ch==='\r'){ if(ch==='\r'&&txt[i+1]==='\n') i++; r.push(c); out.push(r); r=[]; c=''; }
+    else c+=ch;
+  }
+  if(c!==''||r.length){ r.push(c); out.push(r); }
+  return out.map(x=>x.map(v=>String(v).trim())).filter(x=>x.some(v=>v!==''));
+}
+function amzData(x, usa){
+  if(x==null||x==='') return '';
+  if(typeof x==='number' && x>20000 && x<80000) return new Date(Math.round((x-25569)*86400000)).toISOString().slice(0,10);   // data seriale Excel
+  const t=String(x).trim(), tl=t.toLowerCase(); let m;
+  if(m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)) return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+  if(m=t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/)){ let y=m[3]; if(y.length===2) y='20'+y; const g=usa?m[2]:m[1], me=usa?m[1]:m[2]; return y+'-'+me.padStart(2,'0')+'-'+g.padStart(2,'0'); }
+  if(m=tl.match(/(\d{1,2})\s+([a-zàèéìòù]{3})[a-zàèéìòù]*\.?\s+(\d{4})/)){ const me=AMZ_MESI[m[2]]; if(me) return m[3]+'-'+String(me).padStart(2,'0')+'-'+m[1].padStart(2,'0'); }
+  if(m=tl.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/)){ const me=AMZ_MESI[m[1]]; if(me) return m[3]+'-'+String(me).padStart(2,'0')+'-'+m[2].padStart(2,'0'); }
+  return '';
+}
+function amzNum(x){ if(typeof x==='number') return x; return pn(String(x==null?'':x).replace(/[A-Za-z]/g,'')); }
+document.addEventListener('change', function(e){
+  if(!e.target || e.target.id!=='amz-file') return;
+  const f=e.target.files[0]; if(!f) return;
+  const box=document.getElementById('amz-res'); box.innerHTML='<div style="font-size:12px;color:var(--ink3)">Leggo il file…</div>';
+  const excel=/\.xlsx?$/i.test(f.name);
+  const r=new FileReader();
+  r.onload=async()=>{
+    try{
+      let righe;
+      if(excel){ await _loadSheetJS(); const wb=XLSX.read(new Uint8Array(r.result),{type:'array'}); const ws=wb.Sheets[wb.SheetNames[0]];
+        righe=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''}).map(x=>x.map(v=>typeof v==='string'?v.trim():v)).filter(x=>x.some(v=>v!==''&&v!=null)); }
+      else righe=amzCsv(r.result);
+      amzCarica(righe);
+    }catch(err){ box.innerHTML='<div style="font-size:12px;color:var(--red)">Non riesco a leggere il file: '+esc(err.message||err)+'</div>'; }
+  };
+  if(excel) r.readAsArrayBuffer(f); else r.readAsText(f);
+});
+function amzCarica(righe){
+  if(!righe.length){ document.getElementById('amz-res').innerHTML='<div style="font-size:12px;color:var(--red)">Il file è vuoto.</div>'; return; }
+  // intestazione: la prima riga (entro le prime 10) che nomina ordine/articolo/data
+  let hi=righe.slice(0,10).findIndex(r=>r.filter(v=>String(v).trim()).length>=3 && r.some(v=>/order|ordine|title|titolo|articolo|prodotto|date|data/i.test(String(v))));
+  if(hi<0) hi=0;
+  AMZ.head=righe[hi].map(v=>String(v==null?'':v)); AMZ.righe=righe.slice(hi+1);
+  const n=AMZ.head.length, hl=AMZ.head.map(x=>x.toLowerCase());
+  const trova=(...res)=>{ for(const re of res){ const i=hl.findIndex(x=>re.test(x)); if(i>=0) return i; } return -1; };
+  let ord=trova(/order\s*id|id\s*(dell'?\s*)?ordine|numero\s*(dell'?\s*|d'?\s*)?ordine|n[°.]?\s*ordine|^ordine$/);
+  if(ord<0) for(let i=0;i<n;i++){ if(AMZ.righe.slice(0,20).some(r=>AMZ_RE_ORD.test(String(r[i]||'')))){ ord=i; break; } }
+  const tit=trova(/^title$|titolo|product\s*name|nome\s*(del\s*)?(prodotto|articolo)|descrizione\s*(del\s*)?(prodotto|articolo)|item\s*description|^prodotto$|^articolo$|^title/);
+  const imp=trova(/payment\s*amount|importo\s*(del\s*)?pagamento|importo\s*addebit/, /item\s*net\s*total|totale\s*netto\s*(dell'?\s*)?articolo|item\s*total|totale\s*(dell'?\s*)?articolo|item\s*subtotal/, /order\s*net\s*total|totale\s*(netto\s*)?(dell'?\s*)?ordine|order\s*total/, /importo|totale|amount|total|prezzo/);
+  const dat=trova(/payment\s*date|data\s*(del\s*)?pagamento|data\s*(dell'?\s*)?addebito/, /order\s*date|data\s*(dell'?\s*)?ordine/, /data|date/);
+  const opt=(sel,vuoto)=>(vuoto?'<option value="-1"'+(sel<0?' selected':'')+'>'+vuoto+'</option>':'')+AMZ.head.map((c,i)=>'<option value="'+i+'"'+(i===sel?' selected':'')+'>'+esc(c||('Colonna '+(i+1)))+'</option>').join('');
+  const mp=document.getElementById('amz-map'); mp.style.display='';
+  mp.innerHTML='<div style="font-size:12px;color:var(--ink2);margin-bottom:6px;font-weight:500">Colonne del report (controlla che siano giuste)</div>'+
+    '<div class="fin-grid-form" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">'+
+    '<label>NUMERO ORDINE<select id="amz-cOrd" onchange="amzCalcola()">'+opt(ord,'— scegli —')+'</select></label>'+
+    '<label>NOME PRODOTTO<select id="amz-cTit" onchange="amzCalcola()">'+opt(tit,'— scegli —')+'</select></label>'+
+    '<label>IMPORTO<select id="amz-cImp" onchange="amzCalcola()">'+opt(imp,'— scegli —')+'</select></label>'+
+    '<label>DATA<select id="amz-cDat" onchange="amzCalcola()">'+opt(dat,'— nessuna —')+'</select></label></div>';
+  amzCalcola();
+}
+function amzGiorni(a,b){ return Math.round((new Date(a)-new Date(b))/86400000); }
+window.amzCalcola = function(){
+  const v=id=>parseInt((document.getElementById(id)||{}).value,10);
+  const c={ord:v('amz-cOrd'),tit:v('amz-cTit'),imp:v('amz-cImp'),dat:v('amz-cDat')};
+  const box=document.getElementById('amz-res');
+  if(c.ord<0||c.tit<0||c.imp<0){ box.innerHTML='<div style="font-size:12px;color:var(--red)">Indica almeno le colonne Numero ordine, Nome prodotto e Importo.</div>'; return; }
+  // date all'americana (mese/giorno)? se un valore ha il secondo numero > 12, sì
+  AMZ.usa = c.dat>=0 && AMZ.righe.some(r=>{ const m=String(r[c.dat]||'').match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-]/); return m && +m[2]>12; });
+  const mappa=new Map();
+  AMZ.righe.forEach(r=>{
+    const k=String(r[c.ord]==null?'':r[c.ord]).match(AMZ_RE_ORD); if(!k) return;
+    const o=mappa.get(k[1])||{id:k[1],date:new Set(),titoli:[],importi:[]};
+    const d=c.dat>=0?amzData(r[c.dat],AMZ.usa):''; if(d) o.date.add(d);
+    const t=String(r[c.tit]==null?'':r[c.tit]).trim(); if(t && !o.titoli.includes(t)) o.titoli.push(t);
+    const x=amzNum(r[c.imp]); if(isFinite(x) && x!==0) o.importi.push(Math.abs(x));
+    mappa.set(k[1],o);
+  });
+  // importi possibili di un addebito: ogni singolo importo (spedizioni separate) e il totale dell'ordine
+  AMZ.ordini=[...mappa.values()].map(o=>{ const s=new Set(o.importi.map(x=>x.toFixed(2))); const tot=o.importi.reduce((a,b)=>a+b,0); if(tot) s.add(tot.toFixed(2)); return Object.assign(o,{possibili:s,date:[...o.date].sort()}); });
+  const dist=(o,m)=>o.date.length?Math.min(...o.date.map(d=>Math.abs(amzGiorni(m.data,d)))):99;
+  // ordini già abbinati ad altre righe (stesso tipo): li ripropongo solo se non c'è altro, e allora scegli tu
+  const usati=new Set(load().filter(m=>m.amazonOrdine).map(m=>m.amazonOrdine+'|'+m.tipo));
+  AMZ.proposte=load().filter(amzRigaCandidata).map(m=>{
+    const k=((m.descrizione||'')+' '+(m.note||'')).match(AMZ_RE_ORD);
+    let cand=[], sicuro=false;
+    if(k){ const o=AMZ.ordini.find(x=>x.id===k[1]); if(o){ cand=[o]; sicuro=true; } }
+    if(!cand.length){ const imp=(Number(m.lordo)||0).toFixed(2);
+      cand=AMZ.ordini.filter(o=>o.possibili.has(imp) && (!o.date.length || o.date.some(d=>{ const g=amzGiorni(m.data,d); return g>=-5 && g<=20; }))).sort((a,b)=>dist(a,m)-dist(b,m));
+      const liberi=cand.filter(o=>!usati.has(o.id+'|'+m.tipo));
+      if(liberi.length) cand=liberi; else if(cand.length) return {m, cand, sicuro:false, scelta:'', doppio:true};   // es. ordine spedito in due volte
+    }
+    return {m, cand, sicuro, scelta: cand.length===1?cand[0].id:''};
+  });
+  // stesso ordine proposto (per importo) a più righe dello stesso tipo → non scelgo io
+  const uso={}; AMZ.proposte.forEach(p=>{ if(p.scelta && !p.sicuro){ const key=p.scelta+'|'+p.m.tipo; (uso[key]=uso[key]||[]).push(p); } });
+  Object.values(uso).forEach(l=>{ if(l.length>1) l.forEach(p=>{ p.scelta=''; p.doppio=true; }); });
+  amzMostra();
+};
+function amzNome(o){
+  const corto=t=>t.length>120?t.slice(0,117).trim()+'…':t;
+  if(!o.titoli.length) return 'Ordine Amazon '+o.id;
+  const primi=o.titoli.slice(0,3).map(corto).join(' + ');
+  return o.titoli.length>3 ? primi+' + altri '+(o.titoli.length-3)+' articoli' : primi;
+}
+function amzMostra(){
+  const box=document.getElementById('amz-res'); const P=AMZ.proposte;
+  if(!AMZ.ordini.length){ box.innerHTML='<div style="font-size:12px;color:var(--red)">Nel file non trovo numeri d\'ordine Amazon (formato 123-1234567-1234567): controlla la colonna Numero ordine.</div>'; return; }
+  if(!P.length){ box.innerHTML='<div style="font-size:12px;color:var(--ink2)">Letti '+AMZ.ordini.length+' ordini, ma nel Registro non ci sono righe Amazon da abbinare (causale con AMZN o AMAZON, non ancora abbinate).</div>'; return; }
+  const nS=P.filter(p=>p.sicuro).length, nI=P.filter(p=>!p.sicuro&&p.scelta).length, nD=P.filter(p=>!p.scelta&&p.cand.length).length, nN=P.filter(p=>!p.cand.length).length;
+  const dmy=s=>{ const q=String(s||'').split('-'); return q.length===3?q[2]+'/'+q[1]+'/'+q[0]:(s||''); };
+  const etich=o=>esc(o.id)+(o.date.length?' · '+dmy(o.date[0]):'')+' · '+esc(amzNome(o).slice(0,70));
+  const card=p=>{
+    const m=p.m; let destra, spunta=false;
+    if(!p.cand.length) destra='<span style="color:var(--ink3)">Nessun ordine con questo importo e data vicina nel file</span>';
+    else if(p.cand.length===1 && !p.doppio){ spunta=true; destra='<b>'+esc(amzNome(p.cand[0]))+'</b><br><span style="font-size:11px;color:var(--ink3)">'+(p.sicuro?'✓ numero d\'ordine nella causale':'≈ stesso importo, data vicina')+' · ordine '+esc(p.cand[0].id)+'</span>'; }
+    else destra='<span style="font-size:11px;color:var(--amber)">'+(p.doppio?'Lo stesso ordine va bene per più righe: scegli tu':'Più ordini con questo importo: scegli tu')+'</span><br><select class="amz-sel fc" style="max-width:100%;margin-top:4px" onchange="this.closest(\'.amz-riga\').querySelector(\'.amz-chk\').checked=!!this.value"><option value="">— nessuno —</option>'+p.cand.map(o=>'<option value="'+esc(o.id)+'">'+etich(o)+'</option>').join('')+'</select>';
+    return '<div class="amz-riga" data-mid="'+esc(m.id)+'" data-ord="'+esc(p.scelta||'')+'" style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-start;padding:9px 10px;border-bottom:1px solid var(--border)">'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;flex:1 1 260px;min-width:0"><input type="checkbox" class="amz-chk" style="width:auto;margin-top:3px" '+(spunta?'checked':'')+(p.cand.length?'':' disabled')+'>'+
+      '<span style="min-width:0"><span class="text-mono" style="font-size:12px">'+dmy(m.data)+' · '+(m.tipo==='Entrata'?'+':'−')+eurF(m.lordo)+'</span><br><span style="font-size:11px;color:var(--ink3);word-break:break-word">'+esc(String(m.descrizione||'').replace(/\s+/g,' ').slice(0,110))+'</span></span></label>'+
+      '<div style="flex:1 1 260px;min-width:0;font-size:12.5px;word-break:break-word">'+destra+'</div></div>';
+  };
+  box.innerHTML='<div style="font-size:12px;color:var(--ink2);margin-bottom:8px">Letti <b>'+AMZ.ordini.length+'</b> ordini. Righe Amazon nel Registro: <b>'+P.length+'</b> — ✓ '+nS+' sicure · ≈ '+nI+' per importo e data · '+nD+' da scegliere · '+nN+' senza ordine nel file.</div>'+
+    '<div class="card" style="padding:0;max-height:60vh;overflow:auto">'+P.map(card).join('')+'</div>'+
+    '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-primary btn-sm" onclick="amzApplica()">Applica alle righe spuntate</button>'+
+    '<span style="font-size:11.5px;color:var(--ink3)">La descrizione diventa il nome del prodotto; la causale della banca va nelle Note.</span></div>';
+}
+window.amzApplica = async function(){
+  const scelte=[];
+  document.querySelectorAll('#amz-res .amz-riga').forEach(el=>{
+    const chk=el.querySelector('.amz-chk'); if(!chk||!chk.checked) return;
+    const sel=el.querySelector('.amz-sel'); const id=sel?sel.value:el.dataset.ord;
+    if(id) scelte.push({mid:el.dataset.mid, ord:id});
+  });
+  if(!scelte.length){ alert('Nessuna riga spuntata (o nessun ordine scelto).'); return; }
+  const btn=document.querySelector('#amz-res .btn-primary'); if(btn){ btn.disabled=true; btn.textContent='Applico…'; }
+  // Il Registro si salva tutto insieme: lo rileggo dal cloud subito prima di scrivere,
+  // così non cancello le modifiche fatte nel frattempo da un altro dispositivo.
+  await new Promise(r=>setTimeout(r,700));   // lascio partire un eventuale salvataggio appena chiesto
+  await caricaFinanzeDaCloud();
+  const arr=load(); let n=0, saltate=0;
+  scelte.forEach(s=>{
+    const m=arr.find(x=>x.id===s.mid), o=AMZ.ordini.find(x=>x.id===s.ord);
+    if(!m||!o||m.amazonOrdine){ saltate++; return; }
+    const banca=String(m.descrizione||'').replace(/\s+/g,' ').trim();
+    m.descrizione=(m.tipo==='Entrata'?'Rimborso Amazon — ':'')+amzNome(o);
+    m.note=['Ordine Amazon '+o.id, banca?'Banca: '+banca:'', String(m.note||'').trim()].filter(Boolean).join(' · ');
+    m.amazonOrdine=o.id; n++;
+  });
+  save(arr);
+  renderTable(); renderResoconto();
+  document.getElementById('fin-amz').style.display='none';
+  document.getElementById('amz-map').style.display='none';
+  document.getElementById('amz-res').innerHTML=''; document.getElementById('amz-file').value='';
+  alert('Fatto: '+n+' righe ora hanno il nome del prodotto Amazon.'+(saltate?'\n'+saltate+' righe saltate (nel frattempo eliminate o già abbinate).':'')+'\n\nOra puoi scegliere la categoria riga per riga.');
 };
 window.finClearAll = function(){
   const n = load().length;
