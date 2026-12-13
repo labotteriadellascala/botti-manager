@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: copia di cortesia stampabile (PDF) letta dal file XML — si apre insieme al download e col pulsante 📄 PDF su ogni fattura">v3.68 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: mittente tecnico dell'XML = Aruba PEC, così al caricamento Aruba non chiede più «Modifica ID trasmittente»">v3.69 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.68';
+window.APP_VERSION = '3.69';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2018,6 +2018,9 @@ var FATT_CONFIG = {
   nome:'ANDREA', cognome:'CANOVI',
   regimeFiscale:'RF01',
   formatoTrasmissione:'FPR12',
+  // Mittente tecnico (IdTrasmittente) = Aruba PEC, che trasmette allo SDI: è il valore che Aruba
+  // scriveva comunque al caricamento («Modifica ID trasmittente necessaria»), verificato sulla FPR 418/26.
+  idTrasmittente:{ paese:'IT', codice:'01879020517' },
   sede:{ indirizzo:'VIA CADUTI SUL LAVORO', numeroCivico:'22', cap:'37063', comune:'ISOLA DELLA SCALA', provincia:'VR', nazione:'IT' },
   iscrizioneREA:{ ufficio:'VR', numeroREA:'447099', statoLiquidazione:'LN' },
   contatti:{ email:'info@steelhead.it' },
@@ -2177,7 +2180,7 @@ function generaXmlFattura(dati, numerazione){
   const xml = '<?xml version="1.0" encoding="UTF-8"?>\n'+
   '<p:FatturaElettronica versione="'+C.formatoTrasmissione+'" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'+
   '<FatturaElettronicaHeader>\n'+
-  '<DatiTrasmissione>\n<IdTrasmittente><IdPaese>'+C.paese+'</IdPaese><IdCodice>'+C.codiceFiscale+'</IdCodice></IdTrasmittente>\n'+
+  '<DatiTrasmissione>\n<IdTrasmittente><IdPaese>'+C.idTrasmittente.paese+'</IdPaese><IdCodice>'+C.idTrasmittente.codice+'</IdCodice></IdTrasmittente>\n'+
   '<ProgressivoInvio>'+progressivo+'</ProgressivoInvio>\n<FormatoTrasmissione>'+C.formatoTrasmissione+'</FormatoTrasmissione>\n'+
   '<CodiceDestinatario>'+xmlEscape(cli.codiceDestinatario||'0000000')+'</CodiceDestinatario>\n</DatiTrasmissione>\n'+
   '<CedentePrestatore>\n<DatiAnagrafici>\n<IdFiscaleIVA><IdPaese>'+C.paese+'</IdPaese><IdCodice>'+C.partitaIva+'</IdCodice></IdFiscaleIVA>\n'+
