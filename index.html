@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: mittente tecnico dell'XML = Aruba PEC, così al caricamento Aruba non chiede più «Modifica ID trasmittente»">v3.69 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Provincia compilata in automatico dalla città (elenco ufficiale ISTAT dei comuni): nel form ordine, in fattura e nell'export anagrafica Aruba">v3.70 — 13/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1368,7 +1368,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.69';
+window.APP_VERSION = '3.70';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2057,6 +2057,60 @@ function fattPivaValida(p){
   return (10 - s%10)%10 === +p[10];
 }
 
+// ── Provincia ricavata dalla città (v3.70) ──
+// comuni.json = elenco ufficiale ISTAT dei comuni (versione 26/01/2024) ridotto a { nome normalizzato: sigla }.
+// "?" = stesso nome in più province (Livo, Samone, Peglio, Corvara, Castro, Paterno, San Teodoro): non si indovina.
+// Si carica al primo uso; se non si carica, semplicemente non ricava nulla.
+let _comuniP = null;
+function _caricaComuni(){
+  if(!_comuniP) _comuniP = fetch('comuni.json').then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(e=>{ _comuniP=null; throw e; });
+  return _comuniP;
+}
+const _normComune = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const _ALIAS_COMUNI = { 'reggio emilia':'RE', 'reggio calabria':'RC', 'bolzano bozen':'BZ', 'forli cesena':'FC' };
+// Ritorna {sigla} | {ambiguo:true} | null
+async function provinciaDaCitta(citta){
+  const raw = String(citta||'').trim(); if(!raw) return null;
+  let mappa; try{ mappa = await _caricaComuni(); }catch(e){ return null; }
+  const cerca = testo => {
+    const k = _normComune(String(testo).replace(/\d{5}/g,' '));
+    if(!k) return null;
+    for(const x of [k, k.replace(/^s /,'san '), k.replace(/^s /,'santa '), k.replace(/^s /,'santo '), k.replace(/^s /,'sant ')]){
+      if(_ALIAS_COMUNI[x]) return { sigla:_ALIAS_COMUNI[x] };
+      const v = mappa[x]; if(v==='?') return { ambiguo:true }; if(v) return { sigla:v };
+    }
+    return null;
+  };
+  const diretto = cerca(raw); if(diretto) return diretto;
+  // città scritta con la sigla in fondo: "Albairate (MI)", "Albairate - MI", "Albairate MI"
+  const m = raw.match(/^(.+?)(?:\s*\(\s*([A-Za-z]{2})\s*\)|[\s,\-]+([A-Za-z]{2}))\s*$/);
+  if(m && m[1].trim()){
+    const sig = (m[2]||m[3]).toUpperCase();
+    if(Object.values(mappa).includes(sig)) return { sigla:sig };
+  }
+  return null;
+}
+// Ordine pronto per la fattura: se manca la provincia dell'indirizzo usato, la ricava dalla città.
+async function fattCompletaProvincia(o){
+  const campo = o.fattUgualeSpedizione!==false ? 'indirizzoSpedizione' : 'indirizzoFatturazione';
+  const ind = o[campo]||{};
+  if(String(ind.provincia||'').trim() || !String(ind.citta||'').trim()) return { o };
+  const r = await provinciaDaCitta(ind.citta);
+  if(r && r.sigla) return { o: Object.assign({}, o, { [campo]: Object.assign({}, ind, { provincia:r.sigla }) }), sigla:r.sigla };
+  if(r && r.ambiguo) return { o, errore:'Il comune «'+ind.citta+'» esiste in più province: scrivi la provincia nell\'indirizzo dell\'ordine e salva.' };
+  return { o, errore:'Manca la PROVINCIA e non riesco a ricavarla dalla città «'+ind.citta+'» (scritta in modo diverso o comune nuovo): scrivila nell\'indirizzo dell\'ordine e salva.' };
+}
+// Form ordine: città compilata e provincia vuota → la provincia si compila da sola (evidenziata, modificabile).
+const _CITTA_PROV = { 'f-citta-sped':'f-prov-sped', 'f-citta-fatt':'f-prov-fatt' };
+async function _provDaCampo(idCitta){
+  const c = document.getElementById(idCitta), p = document.getElementById(_CITTA_PROV[idCitta]);
+  if(!c || !p || p.value.trim() || !c.value.trim()) return;
+  const r = await provinciaDaCitta(c.value);
+  if(r && r.sigla && !p.value.trim()){ p.value = r.sigla; p.style.background = '#FFF6D6'; p.title = 'Compilata in automatico dalla città: controlla'; }
+}
+function _autoProvinceForm(){ Object.keys(_CITTA_PROV).forEach(id=>{ _provDaCampo(id); }); }
+document.addEventListener('change', e=>{ const id = e.target && e.target.id; if(_CITTA_PROV[id]) _provDaCampo(id); });
+
 // ── Numerazione UNICA con Aruba (v3.67) ──
 // Il commercialista ha bocciato la serie separata /BM: il numero è quello della serie di Aruba.
 // Prima di generare chiedo l'ultimo numero emesso su Aruba (com'è scritto, es. "12/FPR") e propongo
@@ -2109,7 +2163,7 @@ function fattClienteDaOrdine(o){
 async function esportaAnagraficaAruba(id){
   const o = (DB.get('ordini')||[]).find(x=>x.id===id);
   if(!o){ alert('Ordine non trovato.'); return; }
-  const cli = fattClienteDaOrdine(o);
+  const cli = fattClienteDaOrdine((await fattCompletaProvincia(o)).o);
   const intestazioni = ['Codice cliente','Tipo cliente','Indirizzo telematico (Codice SDI o PEC)','Email','PEC','Telefono','ID Paese','Partita Iva   ','Codice fiscale','Denominazione','Nome','Cognome','Codice EORI (solo Privati)','Nazione','CAP','Provincia','Comune','Indirizzo','Numero civico','Beneficiario','Condizioni di pagamento','Metodo di pagamento','Banca'];
   const riga = [
     '',                                   // Codice cliente (lo assegna Aruba)
@@ -2383,11 +2437,13 @@ let _fattPend = null;   // dati in attesa di conferma (numero → anteprima → 
 async function _fattAnteprima(oid, lordo, metodo, descrizione, pagamentoKey){
   const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
   let fatture=[]; try{ fatture=await fattPerOrdine(oid); }catch(e){ alert('Errore lettura fatture: '+((e&&e.message)||e)); return; }
-  const chk = fattControlla(o, fatture, lordo, metodo, pagamentoKey);
+  const comp = await fattCompletaProvincia(o);
+  if(comp.errore){ alert(comp.errore); return; }
+  const chk = fattControlla(comp.o, fatture, lordo, metodo, pagamentoKey);
   if(chk.errore){ alert(chk.errore); return; }
   const anno = new Date().getFullYear();
   let ultimo = ''; try{ ultimo = await fattUltimoNoto(anno); }catch(e){}
-  _fattPend = { oid, anno, lordo, metodo, pagamentoKey, descrizione, cliente:chk.cli, mp:chk.mp };
+  _fattPend = { oid, anno, lordo, metodo, pagamentoKey, descrizione, cliente:chk.cli, mp:chk.mp, provAuto:comp.sigla||'' };
   showModal('Numero della fattura', `
     <div style="font-size:13px;line-height:1.55">
       <div>Apri <b>Aruba</b> e guarda il numero dell'<b>ultima fattura emessa</b>. Scrivilo qui esattamente com'è scritto su Aruba:</div>
@@ -2430,6 +2486,7 @@ window.fattDopoNumero = async function(){
     <div style="font-size:13px;line-height:1.7">
       <div><b>Numero:</b> <span style="font-family:var(--mono)">${_esc(numeroDoc)}</span> · <b>Data:</b> ${gen.dataDoc} · TD01</div>
       <div><b>Cliente:</b> ${_esc(P.cliente.denominazione)} — ${_esc(P.cliente.codiceFiscale||P.cliente.partitaIva)}</div>
+      <div><b>Indirizzo:</b> ${_esc(P.cliente.indirizzo)}, ${_esc(P.cliente.cap)} ${_esc(P.cliente.comune)} (${_esc(P.cliente.provincia)})${P.provAuto?' <span style="font-size:11px;color:var(--amber)">← provincia ricavata dalla città</span>':''}</div>
       <div><b>Descrizione:</b> ${_esc(fattSanifica(P.descrizione))}</div>
       <div style="font-family:var(--mono);margin-top:6px">Imponibile ${fmt(gen.imponibile)} € · IVA 22% ${fmt(gen.imposta)} € · <b>Totale ${fmt(gen.totale)} €</b></div>
       <div style="font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.5">Metodo ${_esc(P.metodo)} → ${_esc(P.mp)}. Confermando, la fattura viene <b>registrata nel gestionale</b>, scarichi l'XML e si apre la <b>copia di cortesia</b> da stampare o salvare in PDF. Poi su Aruba: carica il file, controlla l'anteprima e inviala. Se poi NON la carichi, premi «✕ non caricata» sulla fattura, così il numero torna libero.</div>
@@ -5345,6 +5402,7 @@ function renderFormOrdine(id, ordPrecompilato) {
   renderFormOrdineHTML(ord);
   renderPromEditor();
   if(id) renderFattCard(id);   // carica async la card Fatturazione elettronica
+  _autoProvinceForm();         // v3.70: provincia vuota → ricavata dalla città
 }
 
 // Mostra/nasconde il campo "Data consegna effettiva" quando lo stato è Consegnato
