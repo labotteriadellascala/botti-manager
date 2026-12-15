@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: il PDF della copia di cortesia si salva come «Fattura FPR 425-26 - Cliente»; «usa questo» evidenzia il numero e non chiede più conferma per un numero rimasto libero">v3.72 — 13/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano di produzione: «Ordina in base a» per scegliere l'ordine delle card nelle colonne (ultima modifica, consegna, colore, modello, cliente, zona…)">v3.73 — 15/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -873,6 +873,11 @@ td.fin-in{color:var(--green);font-weight:500}
       </label>
     </div>
     <button class="btn btn-sm" onclick="resetFiltriKanban()" style="align-self:flex-end;height:38px">✕ Reset</button>
+    <div style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--border);padding-top:10px">
+      <label for="kf-ordina" style="font-size:11px;font-family:var(--mono);text-transform:uppercase;letter-spacing:0.08em;color:var(--ink3)">Ordina in base a</label>
+      <select id="kf-ordina" onchange="kfOrdinaCambia(this.value)" style="flex:1 1 190px;max-width:280px;height:38px"></select>
+      <button type="button" class="btn btn-sm" id="kf-ordina-verso" onclick="kfOrdinaInverti()" title="Inverti l'ordine" style="display:none;height:38px"></button>
+    </div>
   </div>
   <div id="kf-attivi" style="display:none;margin-bottom:10px"></div>
   <div class="kanban" id="kanban-board"></div>
@@ -1368,7 +1373,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.72';
+window.APP_VERSION = '3.73';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -6845,7 +6850,90 @@ window.stampaMaterialiSettimana = function(){
   if(w){ try { w.document.open(); w.document.write(html); w.document.close(); w.print(); } catch(e){} }
 };
 
+// ===== "Ordina in base a" del Piano di produzione (v3.73) =====
+// '' = ordine predefinito di ogni colonna. La scelta resta su QUESTO dispositivo (localStorage):
+// è una preferenza di vista, non cambia gli ordini e non tocca la collega.
+// val() vuoto/null = dato mancante: la card va in fondo in entrambi i versi. A parità decide il predefinito.
+const _KF_ORDINI = {
+  modifica: { nome:'Ultima modifica',        val:o=>o._updatedAt||o.dataConsegnato||'', desc:true, versi:['Più recenti prima','Meno recenti prima'] },
+  consegna: { nome:'Data di consegna',       val:o=>o.consegna||'',            versi:['Più vicine prima','Più lontane prima'] },
+  pianif:   { nome:'Giorno pianificato',     val:o=>_parseDay(o.settimanaLavorazione)?_dayKeyFromDate(_parseDay(o.settimanaLavorazione)):'', versi:['Dal primo giorno','Dall\'ultimo giorno'] },
+  colore:   { nome:'Colore / finitura',      val:o=>_kfRighe(o,'colore'),      versi:['A → Z','Z → A'] },
+  modello:  { nome:'Modello',                val:o=>_kfRighe(o,'prodotto')||_kfRighe(o,'prodottoNome'), versi:['A → Z','Z → A'] },
+  cliente:  { nome:'Cliente',                val:o=>String(o.cliente||'').trim(), versi:['A → Z','Z → A'] },
+  canale:   { nome:'Canale',                 val:o=>o.canale||'',              versi:['A → Z','Z → A'] },
+  zona:     { nome:'Zona (CAP)',             val:o=>String((o.indirizzoSpedizione||{}).cap||o.cap||'').trim(), versi:['CAP crescente','CAP decrescente'] },
+  numero:   { nome:'Numero ordine',          val:o=>String(o.num||''), desc:true, versi:['Più alti prima','Più bassi prima'] },
+  saldo:    { nome:'Saldo da incassare',     val:o=>calcolaSaldo(o),   desc:true, versi:['Più alti prima','Più bassi prima'] }
+};
+function _kfRighe(o, campo){
+  const righe = (o.righe&&o.righe.length) ? o.righe : [o];
+  return righe.map(r=>String(r[campo]||'').trim()).filter(Boolean).join(', ');
+}
+let _kfOrd = { c:'', inv:false };
+try { const x=JSON.parse(localStorage.getItem('botti_kf_ordina')||'null'); if(x && _KF_ORDINI[x.c]) _kfOrd={ c:x.c, inv:!!x.inv }; } catch(e){}
+function _kfOrdSalva(){ try { localStorage.setItem('botti_kf_ordina', JSON.stringify(_kfOrd)); } catch(e){} renderProduzione(); }
+function kfOrdinaCambia(c){ _kfOrd = { c:_KF_ORDINI[c]?c:'', inv:false }; _kfOrdSalva(); }
+function kfOrdinaInverti(){ if(!_kfOrd.c) return; _kfOrd.inv=!_kfOrd.inv; _kfOrdSalva(); }
+function _kfOrdinaUI(){
+  const sel=document.getElementById('kf-ordina'), btn=document.getElementById('kf-ordina-verso');
+  if(sel){
+    if(!sel.options.length) sel.innerHTML='<option value="">Predefinito</option>'+Object.entries(_KF_ORDINI).map(([k,v])=>`<option value="${k}">${_esc(v.nome)}</option>`).join('');
+    sel.value=_kfOrd.c;
+  }
+  if(btn){
+    const d=_KF_ORDINI[_kfOrd.c];
+    btn.style.display=d?'':'none';
+    if(d) btn.textContent='⇅ '+d.versi[_kfOrd.inv?1:0];
+  }
+}
+function _kfComparatore(stato){
+  const base=_kfCmpPredefinito(stato), d=_KF_ORDINI[_kfOrd.c];
+  if(!d) return base;
+  const segno=(!!d.desc!==_kfOrd.inv)?-1:1;
+  return (a,b)=>{
+    const va=d.val(a), vb=d.val(b);
+    const ma=(va===''||va==null), mb=(vb===''||vb==null);
+    if(ma||mb) return ma&&mb ? base(a,b) : (ma?1:-1);
+    const r=(typeof va==='number') ? va-vb : String(va).localeCompare(String(vb),'it',{numeric:true,sensitivity:'base'});
+    return r ? r*segno : base(a,b);
+  };
+}
+// Ordine predefinito delle colonne (quello usato da sempre)
+function _kfCmpPredefinito(stato){
+  return (a,b)=>{
+  if (stato === 'Inserito') {
+    // Priorità Inserito: 1) SCADUTI  2) in scadenza entro 15 gg  3) SENZA data  4) il resto per data crescente
+    // Confronto su stringhe aaaa-mm-gg (il formato del campo consegna): niente sorprese di fuso orario.
+    const _pad = n => String(n).padStart(2,'0');
+    const _ymd = d => d.getFullYear()+'-'+_pad(d.getMonth()+1)+'-'+_pad(d.getDate());
+    const oggi  = _ymd(new Date());
+    const entro = _ymd(new Date(Date.now() + 15*86400000));
+    const gruppo = c => !c ? 3 : (c < oggi ? 1 : (c <= entro ? 2 : 4));
+    const ga = gruppo(a.consegna), gb = gruppo(b.consegna);
+    if (ga !== gb) return ga - gb;
+    if (!a.consegna && !b.consegna) return 0;   // entrambi senza data: restano come sono
+    return a.consegna < b.consegna ? -1 : (a.consegna > b.consegna ? 1 : 0);   // dentro al gruppo: data crescente
+  }
+  if (stato === 'Completato' || stato === 'Saldato' || stato === 'Consegnato') {
+    // Colonne "a valle" (Completato/Saldato/Consegnato): le card modificate più di recente
+    // in alto. _updatedAt è l'updated_at di Supabase (si rinnova a ogni salvataggio/spostamento);
+    // ripiego su dataConsegnato per ordini senza segnale. Confronto su stringhe ISO: l'ordine
+    // alfabetico coincide col tempo.
+    return String(b._updatedAt||b.dataConsegnato||'').localeCompare(String(a._updatedAt||a.dataConsegnato||''));
+  }
+  // Altre colonne: ordini SENZA data di consegna in cima; quelli con data, ordinati per consegna più vicina
+  const da = a.consegna ? new Date(a.consegna).getTime() : null;
+  const db = b.consegna ? new Date(b.consegna).getTime() : null;
+  if (da === null && db === null) return 0;   // entrambi senza data: restano come sono
+  if (da === null) return -1;                  // a senza data → prima
+  if (db === null) return 1;                   // b senza data → prima
+  return da - db;                              // entrambi con data → per consegna crescente
+  };
+}
+
 function renderProduzione() {
+  _kfOrdinaUI();
   const ordini = DB.get('ordini')||[];
   const colonne = ['Inserito','Da sviluppare','In lavorazione 1','In lavorazione 2','Completato','Saldato','Consegnato'];
   const labels = {
@@ -6975,35 +7063,7 @@ function renderProduzione() {
   const _lunOggiK=(function(){ const d=new Date(); d.setHours(0,0,0,0); const dow=(d.getDay()+6)%7; d.setDate(d.getDate()-dow); return _dayKeyFromDate(d); })();
   const _targetGiorni=_WD1.map((L,i)=>{ const d=new Date(_pianifSett); d.setDate(_pianifSett.getDate()+i); return _WDlong[i]+' '+d.getDate()+'/'+(d.getMonth()+1); });
   board.innerHTML = colonne.map(stato=>{
-    const cards = ordini.filter(o=>o.stato===stato && passaFiltri(o)).sort((a,b)=>{
-      if (stato === 'Inserito') {
-        // Priorità Inserito: 1) SCADUTI  2) in scadenza entro 15 gg  3) SENZA data  4) il resto per data crescente
-        // Confronto su stringhe aaaa-mm-gg (il formato del campo consegna): niente sorprese di fuso orario.
-        const _pad = n => String(n).padStart(2,'0');
-        const _ymd = d => d.getFullYear()+'-'+_pad(d.getMonth()+1)+'-'+_pad(d.getDate());
-        const oggi  = _ymd(new Date());
-        const entro = _ymd(new Date(Date.now() + 15*86400000));
-        const gruppo = c => !c ? 3 : (c < oggi ? 1 : (c <= entro ? 2 : 4));
-        const ga = gruppo(a.consegna), gb = gruppo(b.consegna);
-        if (ga !== gb) return ga - gb;
-        if (!a.consegna && !b.consegna) return 0;   // entrambi senza data: restano come sono
-        return a.consegna < b.consegna ? -1 : (a.consegna > b.consegna ? 1 : 0);   // dentro al gruppo: data crescente
-      }
-      if (stato === 'Completato' || stato === 'Saldato' || stato === 'Consegnato') {
-        // Colonne "a valle" (Completato/Saldato/Consegnato): le card modificate più di recente
-        // in alto. _updatedAt è l'updated_at di Supabase (si rinnova a ogni salvataggio/spostamento);
-        // ripiego su dataConsegnato per ordini senza segnale. Confronto su stringhe ISO: l'ordine
-        // alfabetico coincide col tempo.
-        return String(b._updatedAt||b.dataConsegnato||'').localeCompare(String(a._updatedAt||a.dataConsegnato||''));
-      }
-      // Altre colonne: ordini SENZA data di consegna in cima; quelli con data, ordinati per consegna più vicina
-      const da = a.consegna ? new Date(a.consegna).getTime() : null;
-      const db = b.consegna ? new Date(b.consegna).getTime() : null;
-      if (da === null && db === null) return 0;   // entrambi senza data: restano come sono
-      if (da === null) return -1;                  // a senza data → prima
-      if (db === null) return 1;                   // b senza data → prima
-      return da - db;                              // entrambi con data → per consegna crescente
-    });
+    const cards = ordini.filter(o=>o.stato===stato && passaFiltri(o)).sort(_kfComparatore(stato));
     const totaleColonna = ordini.filter(o=>o.stato===stato).length;
     // Totale "da incassare" della colonna = somma dei saldi residui delle card VISIBILI (segue i filtri).
     // Escluso per Saldato e Consegnato (lì il residuo dovrebbe essere zero).
