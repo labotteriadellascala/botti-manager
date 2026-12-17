@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini: «📦 Spedizione» prepara la bozza su Packlink con corriere, prezzo e giorno di ritiro; chiave e misure degli imballi in Impostazioni">v3.75 — 17/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Impostazioni: interruttore per i pop-up di backup e promemoria all'apertura">v3.76 — 17/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -926,6 +926,15 @@ td.fin-in{color:var(--green);font-weight:500}
 
 <!-- IMPOSTAZIONI -->
 <div class="page" id="page-impostazioni">
+  <div class="card">
+    <div class="card-title">Avvisi all'apertura</div>
+    <label style="display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;min-height:40px;color:var(--ink)">
+      <input type="checkbox" id="imp-popup" style="width:20px;height:20px;flex:none" onchange="popupImposta(this.checked)">
+      <span>Mostra i pop-up quando apro il gestionale — <b id="imp-popup-stato"></b></span>
+    </label>
+    <p style="font-size:12px;color:var(--ink2);margin-top:4px">Riguarda le fasce in alto per il backup e per i promemoria, solo su questo dispositivo. I numeri rossi nel menu restano sempre.</p>
+    <p id="imp-popup-backup" style="font-size:12px;color:var(--ink2);margin-top:4px"></p>
+  </div>
   <div class="card">
     <div class="card-title">Esporta / Importa dati</div>
     <p style="font-size:13px;color:var(--ink2);margin-bottom:16px">Trasferisci tutti i dati (canali, prodotti, materiali, ordini, accessori) su un altro dispositivo o browser.</p>
@@ -1378,7 +1387,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.75';
+window.APP_VERSION = '3.76';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3777,6 +3786,7 @@ function canaleIcon(c) {
 
 // ─── IMPOSTAZIONI / CANALI ────────────────────────────────────────────────────
 function renderImpostazioni() {
+  _popupRenderImp();
   if(!document.getElementById('pl-imballi')) plRenderImp();   // una volta sola: non azzera le misure in corso di modifica
   // Email dell'account loggato nella card Account (già letta all'avvio in __UTENTE_EMAIL__)
   const _accEl = document.getElementById('imp-account-email');
@@ -4946,9 +4956,11 @@ function aggiornaBadgePromemoria() {
 
 // Mostra una barra in alto se ci sono promemoria di oggi o scaduti (parte A)
 function mostraAvvisoPromemoria() {
+  if (!_popupAttivi()) return;
   const da = promemoriaDaSegnalare();
   if (!da.length) return;
   const barra = document.createElement('div');
+  barra.className = 'popup-avvio';
   barra.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99997;background:#B45309;color:#fff;padding:10px 18px;font-family:"DM Sans",Arial,sans-serif;font-size:14px;display:flex;align-items:center;justify-content:center;gap:16px;box-shadow:0 2px 10px rgba(0,0,0,.15)';
   const testo = da.length === 1
     ? `🔔 Hai 1 promemoria da gestire (${da[0].num?('ordine '+da[0].num+': '):''}${da[0].nota||'—'})`
@@ -12488,6 +12500,8 @@ function esportaDati() {
   a.download = 'botti_backup_' + new Date().toISOString().slice(0,10) + '.json';
   a.click();
   URL.revokeObjectURL(url);
+  try { localStorage.setItem('botti_ultimo_backup', new Date().toISOString().slice(0,10)); } catch(e){}
+  _popupRenderImp();
 }
 
 async function importaDati(input) {
@@ -13702,12 +13716,29 @@ window.eseguiLogout = eseguiLogout;
 // ─── PROMEMORIA BACKUP GIORNALIERO (opzione B) ───────────────────────────────
 // Una volta al giorno, all'apertura, ricorda di scaricare il backup e salvarlo su OneDrive.
 // NON scarica da solo: è l'utente che clicca, così il file finisce dove vuole lui (OneDrive).
+// v3.76: i due avvisi all'apertura (backup e promemoria) si spengono da Impostazioni.
+// Scelta salvata su QUESTO dispositivo: chi li spegne non li toglie ai colleghi.
+function _popupAttivi(){ try { return localStorage.getItem('botti_popup_avvio') !== 'no'; } catch(e){ return true; } }
+function popupImposta(si){
+  try { localStorage.setItem('botti_popup_avvio', si ? 'si' : 'no'); } catch(e){ alert('Non riesco a salvare la scelta su questo dispositivo.'); }
+  if (!_popupAttivi()) document.querySelectorAll('.popup-avvio').forEach(x => x.remove());
+  _popupRenderImp();
+}
+function _popupRenderImp(){
+  const c = document.getElementById('imp-popup'); if (!c) return;
+  const si = _popupAttivi(); c.checked = si;
+  document.getElementById('imp-popup-stato').textContent = si ? 'Attivi' : 'Disattivati';
+  let u = null; try { u = localStorage.getItem('botti_ultimo_backup'); } catch(e){}
+  document.getElementById('imp-popup-backup').textContent = 'Ultimo backup scaricato da questo dispositivo: ' + (u ? fmtDate(u) : 'non risulta') + '.';
+}
 function mostraPromemoriaBackup() {
+  if (!_popupAttivi()) return;
   const oggi = new Date().toISOString().slice(0,10);
   const ultimoBackup = localStorage.getItem('botti_ultimo_backup');
   if (ultimoBackup === oggi) return;          // backup già fatto oggi → niente promemoria
 
   const barra = document.createElement('div');
+  barra.className = 'popup-avvio';
   barra.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;background:#2D6A4F;color:#fff;padding:10px 18px;font-family:"DM Sans",Arial,sans-serif;font-size:14px;display:flex;align-items:center;justify-content:center;gap:16px;box-shadow:0 2px 10px rgba(0,0,0,.15)';
   barra.innerHTML = `
     <span>💾 Promemoria: scarica il backup di oggi e salvalo nella cartella OneDrive.</span>
