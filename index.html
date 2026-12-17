@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini: «📦 Spedizione» prepara la bozza su Packlink con corriere, prezzo e giorno di ritiro; chiave e misure degli imballi in Impostazioni">v3.74 — 17/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini: «📦 Spedizione» prepara la bozza su Packlink con corriere, prezzo e giorno di ritiro; chiave e misure degli imballi in Impostazioni">v3.75 — 17/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1378,7 +1378,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.74';
+window.APP_VERSION = '3.75';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12323,7 +12323,7 @@ function _plFinestra(){
     ${gia.map((g,i)=>`<div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">
       <b>${g.stato==='annullata'?'Spedizione annullata':'Spedizione già preparata'}</b> il ${fmtDate(g.ts)} · ${_esc(g.corriere)} ${_esc(g.servizio)} · ritiro ${fmtDate(g.ritiro)}<br>
       <span class="text-mono" style="font-size:11px">${_esc(g.ref)}</span>${g.tracking?`<br>Tracking: <b>${_esc(g.tracking)}</b>`:''}
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" onclick="spedAggiorna(${i})">↻ Stato, etichetta e tracking</button><a class="btn btn-sm" href="${PL_WEB}" target="_blank" rel="noopener">Apri Packlink${g.stato==='bozza'?' per pagare':''}</a></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" onclick="spedAggiorna(${i})">↻ Stato, etichetta e tracking</button><a class="btn btn-sm" href="${g.stato==='bozza'?'https://pro.packlink.it/app/checkout/'+encodeURIComponent(g.ref)+'/payment':PL_WEB}" target="_blank" rel="noopener">${g.stato==='bozza'?'Vai al pagamento su Packlink':'Apri Packlink'}</a></div>
       <div id="pl-agg-${i}" style="font-size:12px;margin-top:6px"></div></div>`).join('')}
     ${_pl.chiave?'':`<div style="background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">Manca la chiave Packlink: inseriscila in <b>Impostazioni → Spedizioni Packlink</b>.</div>`}
     <div class="scheda-section-title">Destinatario</div>
@@ -12454,7 +12454,7 @@ async function _plScrivi(id, cambia, fatto){
   }
   return false;
 }
-const PL_STATI={ AWAITING_COMPLETION:'Bozza da completare', READY_TO_PURCHASE:'Da pagare su Packlink', PURCHASE_SUCCESS:'Pagata, etichetta in preparazione', CARRIER_PENDING:'Pagata, in attesa del corriere', RETRY:'Pagata, etichetta in preparazione', READY_TO_PRINT:'Pronta: etichetta da stampare', READY_FOR_COLLECTION:'Pronta per il ritiro', COMPLETED:'Pronta per il ritiro', CARRIER_OK:'Pronta per il ritiro', IN_TRANSIT:'In viaggio', OUT_FOR_DELIVERY:'In consegna', DELIVERED:'Consegnata', RETURNED_TO_SENDER:'Tornata al mittente', INCIDENT:'Problema segnalato dal corriere', CANCELED:'Annullata', CARRIER_KO:'Errore del corriere: guarda su Packlink', LABELS_KO:'Errore etichetta: guarda su Packlink', INTEGRATION_KO:'Errore: guarda su Packlink' };
+const PL_STATI={ AWAITING_COMPLETION:'Da pagare su Packlink', READY_TO_PURCHASE:'Da pagare su Packlink', PURCHASE_SUCCESS:'Pagata, etichetta in preparazione', CARRIER_PENDING:'Pagata, in attesa del corriere', RETRY:'Pagata, etichetta in preparazione', READY_TO_PRINT:'Pronta: etichetta da stampare', READY_FOR_COLLECTION:'Pronta per il ritiro', COMPLETED:'Pronta per il ritiro', CARRIER_OK:'Pronta per il ritiro', IN_TRANSIT:'In viaggio', OUT_FOR_DELIVERY:'In consegna', DELIVERED:'Consegnata', RETURNED_TO_SENDER:'Tornata al mittente', INCIDENT:'Problema segnalato dal corriere', CANCELED:'Annullata', CARRIER_KO:'Errore del corriere: guarda su Packlink', LABELS_KO:'Errore etichetta: guarda su Packlink', INTEGRATION_KO:'Errore: guarda su Packlink' };
 async function spedAggiorna(i){
   const pl=_pl, o=(DB.get('ordini')||[]).find(x=>x.id===pl.id), g=o&&(o.spedizioni||[])[i]; if(!g) return;
   const el=document.getElementById('pl-agg-'+i); el.style.color=''; el.textContent='Controllo su Packlink…';
@@ -12468,7 +12468,7 @@ async function spedAggiorna(i){
     if((t&&t!==g.tracking)||stato!==g.stato) await _plScrivi(pl.id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===g.ref); if(y){ if(t) y.tracking=t; y.stato=stato; } }, x=>(x.spedizioni||[]).some(z=>z.ref===g.ref&&z.stato===stato&&(!t||z.tracking===t)));
     const e2=document.getElementById('pl-agg-'+i); if(!e2) return;
     e2.innerHTML=`<b>${_esc(PL_STATI[st]||st||'Stato sconosciuto')}</b>${t?' · Tracking '+_esc(t):''}<br>
-      ${et.map((u,n)=>`<a class="btn btn-sm" href="${_esc(u)}" target="_blank" rel="noopener" style="margin:6px 6px 0 0">🖨 Etichetta${et.length>1?' '+(n+1):''}</a>`).join('')}${sicuro(r&&r.tracking_url)?`<a class="btn btn-sm" href="${_esc(r.tracking_url)}" target="_blank" rel="noopener" style="margin-top:6px">Segui il pacco</a>`:''}`;
+      ${et.map((u,n)=>`<a class="btn btn-sm" href="${_esc(u)}" target="_blank" rel="noopener" style="margin:6px 6px 0 0">🖨 Etichetta${et.length>1?' '+(n+1):''}</a>`).join('')}${t&&sicuro(r&&r.tracking_url)?`<a class="btn btn-sm" href="${_esc(r.tracking_url)}" target="_blank" rel="noopener" style="margin-top:6px">Segui il pacco</a>`:''}`;
   }catch(e){ const x=document.getElementById('pl-agg-'+i); if(x){ x.style.color='var(--red)'; x.textContent=e.message; } }
 }
 
