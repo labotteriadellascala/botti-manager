@@ -7,6 +7,11 @@
 # vengono saltati e segnalati. Alla fine apre un'anteprima HTML con le
 # miniature di tutti i profili, quantita' e ingombri in mm.
 #
+# Costole: se in un progetto ce ne sono 2 o piu' uguali, scrive anche
+# "nesting costole - <nome parte>.dxf" accanto all'assieme: tutte affiancate con
+# il taglio in comune (vedi affianca-costole.ps1). Sta FUORI dalla cartella DXF,
+# altrimenti il Nesting conterebbe le costole due volte.
+#
 # Uso: doppio clic su "DXF-SW.bat" con SolidWorks aperto.
 # Note: - solo lettura sui file CAD; scrive SOLO dentro la cartella DXF\
 #       - criterio "pezzo piatto": esistono due facce piane parallele simili
@@ -275,6 +280,7 @@ $resolver = [System.ResolveEventHandler]{
 }
 [System.AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
 Add-Type -TypeDefinition $src -ReferencedAssemblies @($dll) -Language CSharp
+if (-not $PerDistinta) { . (Join-Path $PSScriptRoot "affianca-costole.ps1") }
 
 $esito = [DxfDump]::Run([bool]$PerDistinta)
 $righe = $esito -split "`r?`n" | Where-Object { $_.Trim() -ne '' }
@@ -418,9 +424,31 @@ function Convert-DxfPoly([string]$file) {
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $card = New-Object System.Collections.ArrayList
 $salti = New-Object System.Collections.ArrayList
+$affiancate = New-Object System.Collections.ArrayList
 $csvNesting = New-Object System.Collections.ArrayList
 [void]$csvNesting.Add("nome;quantita;spessore_mm")
 $nOk = 0
+
+# Miniatura di un DXF per l'anteprima: @{ svg; dim }
+function Get-Miniatura([string]$file) {
+    $polys = Convert-DxfPoly $file
+    $minX=[double]::MaxValue; $minY=[double]::MaxValue; $maxX=[double]::MinValue; $maxY=[double]::MinValue
+    foreach ($pl in $polys) { foreach ($pt in $pl) {
+        if ($pt[0] -lt $minX) {$minX=$pt[0]}; if ($pt[0] -gt $maxX) {$maxX=$pt[0]}
+        if ($pt[1] -lt $minY) {$minY=$pt[1]}; if ($pt[1] -gt $maxY) {$maxY=$pt[1]}
+    } }
+    if ($polys.Count -eq 0) { $minX=0;$minY=0;$maxX=1;$maxY=1 }
+    $w = $maxX-$minX; $h = $maxY-$minY
+    $mrg = [Math]::Max($w,$h)*0.04 + 0.5
+    $vb = [string]::Format($inv, "{0:0.###} {1:0.###} {2:0.###} {3:0.###}", ($minX-$mrg), ($minY-$mrg), ($w+2*$mrg), ($h+2*$mrg))
+    $paths = ''
+    foreach ($pl in $polys) {
+        $d = 'M ' + ([string]::Format($inv, "{0:0.###},{1:0.###}", $pl[0][0], $pl[0][1]))
+        for ($k=1; $k -lt $pl.Count; $k++) { $d += ' L ' + [string]::Format($inv, "{0:0.###},{1:0.###}", $pl[$k][0], $pl[$k][1]) }
+        $paths += "<path d=""$d""/>"
+    }
+    return @{ svg = "<svg viewBox='$vb' preserveAspectRatio='xMidYMid meet'>$paths</svg>"; dim = [string]::Format($inv, "{0:0.#} x {1:0.#} mm", $w, $h) }
+}
 
 foreach ($r in ($righe | Select-Object -Skip 1)) {
     $p = $r -split '\|'
@@ -429,25 +457,26 @@ foreach ($r in ($righe | Select-Object -Skip 1)) {
         $sp = if ($p.Count -gt 4) { $p[4] } else { '' }
         [void]$csvNesting.Add($p[1] + ";" + $p[2] + ";" + $sp)
         Write-Host ("  OK    " + $p[1] + "  (x" + $p[2] + $(if ($sp) { ", sp. $sp mm" } else { '' }) + ")")
-        $polys = Convert-DxfPoly $p[3]
-        $minX=[double]::MaxValue; $minY=[double]::MaxValue; $maxX=[double]::MinValue; $maxY=[double]::MinValue
-        foreach ($pl in $polys) { foreach ($pt in $pl) {
-            if ($pt[0] -lt $minX) {$minX=$pt[0]}; if ($pt[0] -gt $maxX) {$maxX=$pt[0]}
-            if ($pt[1] -lt $minY) {$minY=$pt[1]}; if ($pt[1] -gt $maxY) {$maxY=$pt[1]}
-        } }
-        if ($polys.Count -eq 0) { $minX=0;$minY=0;$maxX=1;$maxY=1 }
-        $w = $maxX-$minX; $h = $maxY-$minY
-        $mrg = [Math]::Max($w,$h)*0.04 + 0.5
-        $vb = [string]::Format($inv, "{0:0.###} {1:0.###} {2:0.###} {3:0.###}", ($minX-$mrg), ($minY-$mrg), ($w+2*$mrg), ($h+2*$mrg))
-        $paths = ''
-        foreach ($pl in $polys) {
-            $d = 'M ' + ([string]::Format($inv, "{0:0.###},{1:0.###}", $pl[0][0], $pl[0][1]))
-            for ($k=1; $k -lt $pl.Count; $k++) { $d += ' L ' + [string]::Format($inv, "{0:0.###},{1:0.###}", $pl[$k][0], $pl[$k][1]) }
-            $paths += "<path d=""$d""/>"
-        }
-        $dim = [string]::Format($inv, "{0:0.#} x {1:0.#} mm", $w, $h)
+        $mini = Get-Miniatura $p[3]
+        $svg = $mini.svg; $dim = $mini.dim
         $spTxt = if ($sp) { " &middot; sp. $sp mm" } else { '' }
-        [void]$card.Add("<div class='c'><svg viewBox='$vb' preserveAspectRatio='xMidYMid meet'>$paths</svg><div class='n'>" + $p[1] + "</div><div class='i'><b>x " + $p[2] + "</b> &middot; $dim$spTxt</div></div>")
+        [void]$card.Add("<div class='c'>$svg<div class='n'>" + $p[1] + "</div><div class='i'><b>x " + $p[2] + "</b> &middot; $dim$spTxt</div></div>")
+
+        # costole: un DXF in piu' con tutte le copie affiancate
+        if (-not $PerDistinta -and $p[1] -match 'costola' -and $p[1] -notmatch 'chiusura' -and [int]$p[2] -ge 2) {
+            $fileAff = Join-Path (Split-Path $dirOut -Parent) ("nesting costole - " + $p[1] + ".dxf")
+            $a = $null
+            try { $a = [AffiancaCostole]::Scrivi($p[3], [int]$p[2], $fileAff) -split '\|' } catch { $a = @('NO', $_.Exception.Message) }
+            if ($a[0] -eq 'OK') {
+                Write-Host ("        + " + $p[2] + " affiancate, passo " + $a[1] + " mm: " + [System.IO.Path]::GetFileName($fileAff)) -ForegroundColor Green
+                $mini = Get-Miniatura $fileAff
+                [void]$affiancate.Add("<div class='c aff'>" + $mini.svg + "<div class='n'>" + [System.IO.Path]::GetFileName($fileAff) + "</div><div class='i'><b>" + $p[2] + " costole</b> &middot; " + $mini.dim + $spTxt + " &middot; passo " + $a[1] + " mm<br>taglio " + $a[2] + " m, " + $a[3] + " m in meno che separate</div></div>")
+            } else {
+                $vecchio = if (Test-Path -LiteralPath $fileAff) { " Il file affiancato gia' presente NON e' stato aggiornato." } else { "" }
+                Write-Host ("        non affiancata: " + $a[1] + "." + $vecchio) -ForegroundColor Yellow
+                [void]$salti.Add("<li><b>" + $p[1] + "</b>: costole non affiancate &mdash; " + $a[1] + "." + $vecchio + "</li>")
+            }
+        }
     }
     elseif ($p[0] -eq 'SKIP') { Write-Host ("  SALTO " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
     else                      { Write-Host ("  ERRORE " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li style='color:#a00'><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
@@ -467,12 +496,14 @@ $html = @"
  path{fill:none;stroke:#111;stroke-width:1;vector-effect:non-scaling-stroke}
  .n{font-weight:600;font-size:13.5px;margin-top:6px;word-break:break-all}
  .i{font-size:12.5px;color:#555}
+ h2{font-size:16px;margin:24px 0 10px} .aff svg{height:340px}
  .salti{margin-top:22px;background:#fff7e0;border:1px solid #e5c767;border-radius:8px;padding:10px 16px;font-size:13px}
 </style></head><body>
 <h1>Anteprima DXF &mdash; $titolo</h1>
 <div class="sub">$nOk profili esportati in <b>$dirOut</b> &middot; scala 1:1, quote in mm &middot; generata il $(Get-Date -Format "dd/MM/yyyy HH:mm")</div>
 <div class="g">$($card -join "`n")</div>
-$(if ($salti.Count) { "<div class='salti'><b>Pezzi saltati (" + $salti.Count + "):</b><ul>" + ($salti -join '') + "</ul></div>" })
+$(if ($affiancate.Count) { "<h2>Costole affiancate, taglio in comune</h2><div class='sub'>Salvate accanto all'assieme, non nella cartella DXF: tagliale al posto delle costole singole, non in aggiunta.</div><div class='g'>" + ($affiancate -join '') + "</div>" })
+$(if ($salti.Count) { "<div class='salti'><b>Da controllare (" + $salti.Count + "):</b><ul>" + ($salti -join '') + "</ul></div>" })
 </body></html>
 "@
 
