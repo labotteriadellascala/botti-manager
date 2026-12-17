@@ -1,10 +1,13 @@
 # ============================================================================
-# Costole affiancate con taglio in comune (usato da dxf-sw.ps1)
-# Dal DXF di UNA costola scrive il DXF di N costole accostate, dove il bordo
-# esterno di una e' anche il bordo interno della successiva: una sola linea.
+# Pezzi ad arco affiancati con taglio in comune (usato da dxf-sw.ps1):
+# costole, oppure frontalini del cassetto + frontalino incastro.
+# Dal DXF di UN pezzo scrive il DXF di N pezzi accostati, dove il bordo
+# esterno di uno e' anche il bordo interno del successivo: una sola linea.
+# Il pezzo finale diverso (l'incastro) va sul lato interno della pila: il suo
+# bordo esterno coincide col bordo interno dell'ultimo frontalino.
 # Funziona solo se i due bordi lunghi sono lo stesso arco spostato (stesso
 # raggio): altrimenti non scrive nulla e dice perche'.
-# Passo = distanza fra i centri dei due archi = larghezza della costola.
+# Passo = distanza fra i centri dei due archi = larghezza del pezzo.
 # ============================================================================
 $srcAffianca = @'
 using System;
@@ -115,10 +118,42 @@ public static class AffiancaCostole {
         return s;
     }
 
+    // tutto il profilo sta dentro il cerchio (cx,cy,r)?
+    static bool Dentro(List<Ent> l, double cx, double cy, double r) {
+        foreach (Ent e in l) foreach (double[] p in Punti(e)) if (Dist(p[0],p[1],cx,cy) > r+0.05) return false;
+        return true;
+    }
+
+    // circonferenza del bordo esterno (raggio r) e punto di mezzo di quel bordo: { cx, cy, mx, my, gradi }
+    static double[] BordoEsterno(List<Ent> l, double r) {
+        foreach (Ent e in l) {
+            if (e.T != 'A' || Math.Abs(e.R-r) > 0.02 || !Dentro(l, e.X, e.Y, e.R)) continue;
+            double t = (e.A0+e.A1)/2;
+            return new double[]{ e.X, e.Y, e.X+e.R*Math.Cos(t*Math.PI/180), e.Y+e.R*Math.Sin(t*Math.PI/180), t, e.A1-e.A0 };
+        }
+        return null;
+    }
+
+    // porta il pezzo finale sul lato interno della pila (gira se nel suo DXF e' orientato diversamente)
+    static string Incastra(List<Ent> fin, List<Ent> una, Gruppo est, Gruppo inn) {
+        double[] f = BordoEsterno(fin, est.R), u = BordoEsterno(una, est.R);
+        if (f == null || u == null) return "il bordo esterno dell'incastro non ha lo stesso raggio del frontalino";
+        if (Math.Abs(f[5]-u[5]) > 0.05) return "incastro e frontalino hanno lunghezze diverse";
+        double g = u[4]-f[4], c = Math.Cos(g*Math.PI/180), s = Math.Sin(g*Math.PI/180);
+        foreach (Ent e in fin) {
+            double x = e.X-f[0], y = e.Y-f[1]; e.X = inn.X+x*c-y*s; e.Y = inn.Y+x*s+y*c;
+            x = e.X2-f[0]; y = e.Y2-f[1]; e.X2 = inn.X+x*c-y*s; e.Y2 = inn.Y+x*s+y*c;
+            e.A0 += g; e.A1 += g;
+        }
+        return null;
+    }
+
+    // dxfFinale: pezzo diverso in fondo alla pila ("" = nessuno). verticale: pezzi col lato lungo in verticale.
     // "OK|passo mm|metri di taglio|metri risparmiati"  oppure  "NO|motivo"
-    public static string Scrivi(string dxfUna, int n, string dxfOut) {
-        if (n < 2) return "NO|ce n'e' una sola";
-        List<Ent> una = Leggi(dxfUna);
+    public static string Scrivi(string dxfUna, int n, string dxfFinale, bool verticale, string dxfOut) {
+        if (n < 1 || (n < 2 && dxfFinale == "")) return "NO|ce n'e' uno solo";
+        List<Ent> una = Leggi(dxfUna), fin = new List<Ent>();
+        if (dxfFinale != "") { fin = Leggi(dxfFinale); if (fin == null || fin.Count == 0) return "NO|incastro con curve non gestite"; }
         if (una == null || una.Count == 0) return "NO|profilo con curve non gestite";
 
         double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
@@ -154,17 +189,20 @@ public static class AffiancaCostole {
         if (est == null) return stessoR ? "NO|il profilo sporge dai due bordi ad arco: le copie si sovrapporrebbero"
                                         : "NO|i due bordi lunghi hanno raggi diversi: non combaciano";
 
+        if (fin.Count > 0) { string err = Incastra(fin, una, est, inn); if (err != null) return "NO|" + err; }
+
         double dx = est.X-inn.X, dy = est.Y-inn.Y;
         List<Ent> linee = new List<Ent>(), archi = new List<Ent>(), cerchi = new List<Ent>();
         for (int i = 0; i < n; i++) foreach (Ent e in una) {
             Ent c = new Ent(); c.T=e.T; c.X=e.X+i*dx; c.Y=e.Y+i*dy; c.X2=e.X2+i*dx; c.Y2=e.Y2+i*dy; c.R=e.R; c.A0=e.A0; c.A1=e.A1;
             (e.T == 'L' ? linee : e.T == 'A' ? archi : cerchi).Add(c);
         }
+        foreach (Ent e in fin) (e.T == 'L' ? linee : e.T == 'A' ? archi : cerchi).Add(e);
         archi = UnisciArchi(archi); UnisciLinee(linee);
         List<Ent> tutte = new List<Ent>(linee); tutte.AddRange(archi); tutte.AddRange(cerchi);
 
-        // costole in verticale, come nei "nesting costole" fatti a mano
-        bool gira = (maxX-minX) > (maxY-minY);
+        // stesso verso dei file che Andrea faceva a mano: costole in verticale, frontalini in orizzontale
+        bool gira = verticale ? (maxX-minX) > (maxY-minY) : (maxX-minX) < (maxY-minY);
         StringBuilder sb = new StringBuilder("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
         foreach (Ent e in tutte) {
             double x=e.X, y=e.Y, x2=e.X2, y2=e.Y2, a0=e.A0, a1=e.A1;
@@ -178,7 +216,7 @@ public static class AffiancaCostole {
         sb.Append("0\nENDSEC\n0\nEOF\n");
         File.WriteAllText(dxfOut, sb.ToString());
         double tot = Lunghezza(tutte)/1000;
-        return "OK|" + Math.Sqrt(dx*dx+dy*dy).ToString("0.##", Inv) + "|" + tot.ToString("0.0", Inv) + "|" + (Lunghezza(una)*n/1000-tot).ToString("0.0", Inv);
+        return "OK|" + Math.Sqrt(dx*dx+dy*dy).ToString("0.##", Inv) + "|" + tot.ToString("0.0", Inv) + "|" + ((Lunghezza(una)*n+Lunghezza(fin))/1000-tot).ToString("0.0", Inv);
     }
 }
 '@

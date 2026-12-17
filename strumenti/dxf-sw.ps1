@@ -9,8 +9,9 @@
 #
 # Costole: se in un progetto ce ne sono 2 o piu' uguali, scrive anche
 # "nesting costole - <nome parte>.dxf" accanto all'assieme: tutte affiancate con
-# il taglio in comune (vedi affianca-costole.ps1). Sta FUORI dalla cartella DXF,
-# altrimenti il Nesting conterebbe le costole due volte.
+# il taglio in comune (vedi affianca-costole.ps1). Lo stesso per i frontalini del
+# cassetto con il loro incastro in fondo: "nesting frontalino - <nome parte>.dxf".
+# Stanno FUORI dalla cartella DXF, altrimenti il Nesting li conterebbe due volte.
 #
 # Uso: doppio clic su "DXF-SW.bat" con SolidWorks aperto.
 # Note: - solo lettura sui file CAD; scrive SOLO dentro la cartella DXF\
@@ -425,6 +426,7 @@ $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $card = New-Object System.Collections.ArrayList
 $salti = New-Object System.Collections.ArrayList
 $affiancate = New-Object System.Collections.ArrayList
+$scritti = New-Object System.Collections.ArrayList
 $csvNesting = New-Object System.Collections.ArrayList
 [void]$csvNesting.Add("nome;quantita;spessore_mm")
 $nOk = 0
@@ -461,25 +463,54 @@ foreach ($r in ($righe | Select-Object -Skip 1)) {
         $svg = $mini.svg; $dim = $mini.dim
         $spTxt = if ($sp) { " &middot; sp. $sp mm" } else { '' }
         [void]$card.Add("<div class='c'>$svg<div class='n'>" + $p[1] + "</div><div class='i'><b>x " + $p[2] + "</b> &middot; $dim$spTxt</div></div>")
-
-        # costole: un DXF in piu' con tutte le copie affiancate
-        if (-not $PerDistinta -and $p[1] -match 'costola' -and $p[1] -notmatch 'chiusura' -and [int]$p[2] -ge 2) {
-            $fileAff = Join-Path (Split-Path $dirOut -Parent) ("nesting costole - " + $p[1] + ".dxf")
-            $a = $null
-            try { $a = [AffiancaCostole]::Scrivi($p[3], [int]$p[2], $fileAff) -split '\|' } catch { $a = @('NO', $_.Exception.Message) }
-            if ($a[0] -eq 'OK') {
-                Write-Host ("        + " + $p[2] + " affiancate, passo " + $a[1] + " mm: " + [System.IO.Path]::GetFileName($fileAff)) -ForegroundColor Green
-                $mini = Get-Miniatura $fileAff
-                [void]$affiancate.Add("<div class='c aff'>" + $mini.svg + "<div class='n'>" + [System.IO.Path]::GetFileName($fileAff) + "</div><div class='i'><b>" + $p[2] + " costole</b> &middot; " + $mini.dim + $spTxt + " &middot; passo " + $a[1] + " mm<br>taglio " + $a[2] + " m, " + $a[3] + " m in meno che separate</div></div>")
-            } else {
-                $vecchio = if (Test-Path -LiteralPath $fileAff) { " Il file affiancato gia' presente NON e' stato aggiornato." } else { "" }
-                Write-Host ("        non affiancata: " + $a[1] + "." + $vecchio) -ForegroundColor Yellow
-                [void]$salti.Add("<li><b>" + $p[1] + "</b>: costole non affiancate &mdash; " + $a[1] + "." + $vecchio + "</li>")
-            }
-        }
+        if (-not $PerDistinta) { [void]$scritti.Add(@{ nome = $p[1]; qta = [int]$p[2]; dxf = $p[3]; sp = $sp }) }
     }
     elseif ($p[0] -eq 'SKIP') { Write-Host ("  SALTO " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
     else                      { Write-Host ("  ERRORE " + $p[1] + "  (" + $p[3] + ")"); [void]$salti.Add("<li style='color:#a00'><b>" + $p[1] + "</b> (x" + $p[2] + ") &mdash; " + $p[3] + "</li>") }
+}
+
+# ── Pezzi affiancati con taglio in comune ───────────────────────────────────
+# $finale = pezzo diverso in fondo alla pila (incastro) o $null; $volte = quante pile servono
+function Add-Affiancata([string]$tipo, $pezzo, [int]$n, $finale, [bool]$verticale, [int]$volte) {
+    $file = Join-Path (Split-Path $dirOut -Parent) ("nesting $tipo - " + $pezzo.nome.Trim() + ".dxf")
+    $dxfFin = if ($finale) { $finale.dxf } else { '' }
+    try {
+        if ($finale -and $finale.sp -ne $pezzo.sp) { $a = @('NO', "incastro e frontalino hanno spessori diversi") }
+        else { $a = [AffiancaCostole]::Scrivi($pezzo.dxf, $n, $dxfFin, $verticale, $file) -split '\|' }
+    } catch { $a = @('NO', $_.Exception.Message) }
+    $nomeFile = [System.IO.Path]::GetFileName($file)
+    if ($a[0] -eq 'OK') {
+        $cosa = "$n x " + $pezzo.nome.Trim() + $(if ($finale) { " + 1 incastro" } else { '' })
+        $ripeti = if ($volte -gt 1) { "DA TAGLIARE $volte VOLTE" } else { '' }
+        Write-Host ("  AFFIANCATI  $cosa, passo " + $a[1] + " mm: $nomeFile  $ripeti") -ForegroundColor Green
+        $mini = Get-Miniatura $file
+        [void]$affiancate.Add("<div class='c aff'>" + $mini.svg + "<div class='n'>$nomeFile</div><div class='i'><b>$cosa</b> &middot; " + $mini.dim + " &middot; sp. " + $pezzo.sp + " mm &middot; passo " + $a[1] + " mm<br>taglio " + $a[2] + " m, " + $a[3] + " m in meno che separati" + $(if ($ripeti) { "<br><b style='color:#a00'>$ripeti</b>" } else { '' }) + "</div></div>")
+    } else {
+        $vecchio = if (Test-Path -LiteralPath $file) { " Il file affiancato gia' presente NON e' stato aggiornato." } else { "" }
+        Write-Host ("  NON AFFIANCATO  " + $pezzo.nome + ": " + $a[1] + "." + $vecchio) -ForegroundColor Yellow
+        [void]$salti.Add("<li><b>" + $pezzo.nome + "</b>: non affiancato &mdash; " + $a[1] + "." + $vecchio + "</li>")
+    }
+}
+if ($scritti.Count) {
+    foreach ($c in @($scritti | Where-Object { $_.nome -match 'costola' -and $_.nome -notmatch 'chiusura' -and $_.qta -ge 2 })) {
+        Add-Affiancata 'costole' $c $c.qta $null $true 1
+    }
+    # "X - Frontalino" va con "X - Frontalino incastro"; se ce n'e' uno solo per tipo vanno insieme comunque
+    $chiave = { param($t) (($t -replace '(?i)incastro','') -replace '[\s_-]+',' ').Trim().ToLower() }
+    $incastri = @($scritti | Where-Object { $_.nome -match 'frontalino' -and $_.nome -match 'incastro' })
+    $frontalini = @($scritti | Where-Object { $_.nome -match 'frontalino' -and $_.nome -notmatch 'incastro' })
+    foreach ($f in $frontalini) {
+        $inc = @($incastri | Where-Object { (& $chiave $_.nome) -eq (& $chiave $f.nome) })
+        if ($inc.Count -eq 0 -and $incastri.Count -eq 1 -and $frontalini.Count -eq 1) { $inc = $incastri }
+        if ($inc.Count -eq 0) { if ($f.qta -ge 2) { Add-Affiancata 'frontalino' $f $f.qta $null $false 1 }; continue }
+        $k = $inc[0].qta
+        if ($f.qta % $k -ne 0) {   # piu' cassetti: una pila per cassetto, ma i conti devono tornare
+            $m = "$($f.qta) frontalini non si dividono in $k cassetti"
+            Write-Host ("  NON AFFIANCATO  " + $f.nome + ": $m.") -ForegroundColor Yellow
+            [void]$salti.Add("<li><b>" + $f.nome + "</b>: non affiancato &mdash; $m.</li>"); continue
+        }
+        Add-Affiancata 'frontalino' $f ([int]($f.qta / $k)) $inc[0] $false $k
+    }
 }
 
 $titolo = [System.IO.Path]::GetFileName($testa[1])
@@ -502,7 +533,7 @@ $html = @"
 <h1>Anteprima DXF &mdash; $titolo</h1>
 <div class="sub">$nOk profili esportati in <b>$dirOut</b> &middot; scala 1:1, quote in mm &middot; generata il $(Get-Date -Format "dd/MM/yyyy HH:mm")</div>
 <div class="g">$($card -join "`n")</div>
-$(if ($affiancate.Count) { "<h2>Costole affiancate, taglio in comune</h2><div class='sub'>Salvate accanto all'assieme, non nella cartella DXF: tagliale al posto delle costole singole, non in aggiunta.</div><div class='g'>" + ($affiancate -join '') + "</div>" })
+$(if ($affiancate.Count) { "<h2>Pezzi affiancati, taglio in comune</h2><div class='sub'>Salvati accanto all'assieme, non nella cartella DXF: tagliali al posto dei pezzi singoli, non in aggiunta.</div><div class='g'>" + ($affiancate -join '') + "</div>" })
 $(if ($salti.Count) { "<div class='salti'><b>Da controllare (" + $salti.Count + "):</b><ul>" + ($salti -join '') + "</ul></div>" })
 </body></html>
 "@
