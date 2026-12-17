@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano di produzione: «Ordina in base a» per scegliere l'ordine delle card nelle colonne (ultima modifica, consegna, colore, modello, cliente, zona…)">v3.73 — 15/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini: «📦 Spedizione» prepara la bozza su Packlink con corriere, prezzo e giorno di ritiro; chiave e misure degli imballi in Impostazioni">v3.74 — 17/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -983,6 +983,11 @@ td.fin-in{color:var(--green);font-weight:500}
     </div>
   </div>
   <div class="card">
+    <div class="card-title">Spedizioni Packlink</div>
+    <p style="font-size:13px;color:var(--ink2);margin-bottom:14px">Serve al tasto <strong>📦 Spedizione</strong> degli ordini, che prepara la bozza su Packlink. Il pagamento si fa sempre su Packlink.</p>
+    <div id="pl-imp" style="font-size:13px;color:var(--ink2)">Carico…</div>
+  </div>
+  <div class="card">
     <div class="card-title">Account</div>
     <p style="font-size:13px;color:var(--ink2);margin-bottom:14px">Sei connesso come <b id="imp-account-email">—</b>. Disconnettendoti tornerai alla schermata di accesso: i dati restano al sicuro nel cloud.</p>
     <button class="btn btn-danger" onclick="if(confirm('Disconnettersi dal gestionale?')) eseguiLogout()">⏻ Disconnetti</button>
@@ -1373,7 +1378,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.73';
+window.APP_VERSION = '3.74';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3772,6 +3777,7 @@ function canaleIcon(c) {
 
 // ─── IMPOSTAZIONI / CANALI ────────────────────────────────────────────────────
 function renderImpostazioni() {
+  if(!document.getElementById('pl-imballi')) plRenderImp();   // una volta sola: non azzera le misure in corso di modifica
   // Email dell'account loggato nella card Account (già letta all'avvio in __UTENTE_EMAIL__)
   const _accEl = document.getElementById('imp-account-email');
   if (_accEl) {
@@ -7345,6 +7351,7 @@ function showSchedaModal(id) {
   `;
   showModal('Riepilogo ordine — '+o.num, html, [
     {label:'Chiudi', action:'closeModal()'},
+    {label:'📦 Spedizione', action:`spedApri('${id}')`},
     {label:'📋 Conferma ordine', action:`printConfermaOrdine('${id}')`},
     {label:'🖨 Scheda falegname', action:`printScheda('${id}')`, primary:true},
     {label:'Modifica', action:`closeModal();editOrdine('${id}')`},
@@ -12197,6 +12204,261 @@ function showModal(title, content, buttons) {
 
 function closeModal() {
   document.getElementById('modal-root').innerHTML = '';
+}
+
+// ════════════════ SPEDIZIONI PACKLINK (v3.74) ════════════════
+// Dall'ordine si crea una BOZZA su Packlink PRO (indirizzo, colli, corriere, giorno di ritiro).
+// Il gestionale NON paga mai: pagamento ed emissione dell'etichetta restano su Packlink.
+// Formato preso dal codice ufficiale dei moduli Packlink (github packlink-dev/ecommerce_module_core).
+// Cassetto 'impostazioni': riga 'packlink' = { chiave }, riga 'imballi' = [{cod,l,w,h,kg}].
+// La chiave NON entra in SEZIONI_BACKUP né in _cache: non deve finire nei file di backup.
+const PL_API = 'https://api.packlink.com/v1/';
+const PL_WEB = 'https://pro.packlink.it/private/shipments/all';
+// Medie delle spedizioni vere lug–dic 2026 (abbinate agli ordini). Valgono finché non si salva la tabella.
+const PL_IMBALLI_BASE = [
+  ['M-ANG R1',94,52,52,23],['M-ANG-C R1',95,53,53,30],['M-MET R1',93,68,43,30],['M-INT R1',104,72,71,26],
+  ['L-ANG R1',117,62,62,32],['L-ANG-C R1',114,62,62,35],['L-MET R1',113,77,43,27],['L-INT R1',123,80,80,35],
+  ['REF8-ANG R1',121,74,68,40],['REF8-MET R1',120,80,69,43],['REF8-INT R1',115,80,74,40],['REF15-INT R1',120,80,75,43],
+  ['REF29DUO-INT R1',128,80,80,45],['GLACETTE',30,30,30,1],['MENSOLA-85 - AC',90,18,18,3]
+].map(a=>({cod:a[0],l:a[1],w:a[2],h:a[3],kg:a[4]}));
+let _plCfg = null;      // { chiave, imballi } dopo la lettura dal cloud
+let _pl = null;         // finestra spedizione aperta
+async function _plCarica(forza){
+  if(_plCfg && !forza) return _plCfg;
+  const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['packlink','imballi']);
+  if(error) throw new Error('Impostazioni non leggibili: '+error.message);
+  const r = {}; (data||[]).forEach(x=>r[x.id]=x.valore);
+  _plCfg = { chiave:(r.packlink&&r.packlink.chiave)||'', imballi:Array.isArray(r.imballi)?r.imballi:PL_IMBALLI_BASE.map(x=>({...x})) };
+  return _plCfg;
+}
+async function _plSalva(id, valore){
+  const { error } = await sb.from('impostazioni').upsert({ id, valore });
+  if(error) throw new Error('Salvataggio non riuscito: '+error.message);
+}
+async function _plChiama(metodo, percorso, corpo, chiave){
+  const k = chiave || (await _plCarica()).chiave;
+  if(!k) throw new Error('Manca la chiave Packlink: inseriscila in Impostazioni → Spedizioni Packlink.');
+  let r;
+  try { r = await fetch(PL_API+percorso, { method:metodo, headers:Object.assign({'Authorization':k}, corpo?{'Content-Type':'application/json'}:{}), body:corpo?JSON.stringify(corpo):undefined }); }
+  catch(e){ throw new Error('Packlink non raggiungibile: controlla la connessione.'+(metodo==='POST'?' Prima di riprovare guarda su Packlink se la bozza è stata creata.':'')); }
+  const testo = await r.text(); let j=null; try{ j=testo?JSON.parse(testo):null; }catch(e){}
+  if(r.status===401||r.status===403) throw new Error('Packlink rifiuta la chiave: controlla quella salvata in Impostazioni.');
+  if(!r.ok){
+    const m = j && (j.message || (Array.isArray(j.messages)&&j.messages.map(x=>x.message||x).join(', ')) || j.error);
+    throw new Error('Packlink risponde: '+(m?(typeof m==='string'?m:JSON.stringify(m)):('errore '+r.status)));
+  }
+  return j;
+}
+const _plNum = v => { const n=parseFloat(String(v==null?'':v).replace(',','.')); return isFinite(n)&&n>0?n:0; };
+const _plTel = t => { const s=String(t||'').trim(); return (s.startsWith('+')?'+':'')+s.replace(/\D/g,''); };
+
+// ── Impostazioni ──
+async function plRenderImp(){
+  const box=document.getElementById('pl-imp'); if(!box) return;
+  let c; try{ c=await _plCarica(true); }catch(e){ box.innerHTML=`<div style="color:var(--red);font-size:13px">${_esc(e.message)}</div>`; return; }
+  box.innerHTML=`
+    <label for="pl-chiave" style="font-size:12px;color:var(--ink2);display:block;margin-bottom:4px">Chiave API ${c.chiave?'<b style="color:var(--green)">✓ salvata</b>':'<b style="color:var(--red)">non inserita</b>'}</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <input type="password" id="pl-chiave" autocomplete="new-password" placeholder="${c.chiave?'Incolla qui solo per sostituirla':'Incolla qui la chiave'}" style="flex:1 1 220px;min-width:0;height:38px;padding:0 10px;border:1px solid var(--border2);border-radius:var(--radius);background:var(--bg)">
+      <button class="btn btn-primary" onclick="plSalvaChiave()">Prova e salva</button>
+    </div>
+    <div id="pl-chiave-esito" style="font-size:12px;margin-bottom:16px"></div>
+    <div style="font-size:13px;font-weight:600;margin-bottom:4px;color:var(--ink)">Misure e peso degli imballi</div>
+    <p style="font-size:12px;color:var(--ink2);margin-bottom:8px">Valori di partenza: media delle spedizioni già fatte. Centimetri e chili, imballo compreso.</p>
+    <div id="pl-imballi"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" onclick="plImbAggiungi()">+ Aggiungi modello</button>
+      <button class="btn btn-primary" onclick="plImbSalva()">Salva misure</button>
+    </div>
+    <div id="pl-imb-esito" style="font-size:12px;margin-top:6px"></div>`;
+  window._plImb = c.imballi.map(x=>({...x})); _plImbRender();
+}
+function _plImbRender(){
+  const el=document.getElementById('pl-imballi'); if(!el) return;
+  const cod=[...new Set((DB.get('prodotti')||[]).map(p=>p.id).concat(_plImb.map(x=>x.cod)).filter(Boolean))].sort();
+  const n=(i,k,t)=>`<label style="flex:1 1 52px;min-width:0;font-size:10px;color:var(--ink3)">${t}<input type="number" inputmode="decimal" min="0" step="any" value="${_plImb[i][k]||''}" oninput="_plImb[${i}].${k}=_plNum(this.value)" style="width:100%;padding:6px"></label>`;
+  el.innerHTML=_plImb.map((x,i)=>`<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;padding:8px 0;border-top:1px solid var(--border)">
+    <select aria-label="Modello" onchange="_plImb[${i}].cod=this.value" style="flex:1 1 170px;min-width:0"><option value="">Scegli modello…</option>${cod.map(c=>`<option value="${_esc(c)}" ${c===x.cod?'selected':''}>${_esc(c)}</option>`).join('')}</select>
+    <div style="display:flex;gap:6px;flex:2 1 250px;align-items:flex-end">${n(i,'l','Lungh.')}${n(i,'w','Largh.')}${n(i,'h','Alt.')}${n(i,'kg','Kg')}
+    <button class="btn btn-sm" title="Togli" aria-label="Togli" onclick="_plImb.splice(${i},1);_plImbRender()" style="height:34px">✕</button></div></div>`).join('');
+}
+function plImbAggiungi(){ _plImb.push({cod:'',l:0,w:0,h:0,kg:0}); _plImbRender(); }
+async function plImbSalva(){
+  const es=document.getElementById('pl-imb-esito'); const ko=t=>{ es.style.color='var(--red)'; es.textContent=t; };
+  if(_plImb.some(x=>!x.cod||!x.l||!x.w||!x.h||!x.kg)) return ko('Completa modello, misure e peso di ogni riga (o toglila con ✕).');
+  if(new Set(_plImb.map(x=>x.cod)).size!==_plImb.length) return ko('Lo stesso modello compare due volte.');
+  try{ await _plSalva('imballi',_plImb); _plCfg=null; es.style.color='var(--green)'; es.textContent='✓ Misure salvate'; }catch(e){ ko(e.message); }
+}
+async function plSalvaChiave(){
+  const inp=document.getElementById('pl-chiave'), es=document.getElementById('pl-chiave-esito'); const k=inp.value.trim();
+  if(!k){ es.style.color='var(--red)'; es.textContent='Incolla prima la chiave.'; return; }
+  es.style.color='var(--ink2)'; es.textContent='Provo il collegamento…';
+  try{
+    const m=await _plChiama('GET','clients/warehouses',null,k);
+    if(!Array.isArray(m)) throw new Error('Risposta inattesa da Packlink: chiave non salvata.');
+    await _plSalva('packlink',{chiave:k}); inp.value=''; await plRenderImp();
+    const e2=document.getElementById('pl-chiave-esito'); e2.style.color=m.length?'var(--green)':'var(--amber)';
+    e2.textContent=m.length?'✓ Collegamento riuscito':'Collegamento riuscito, ma su Packlink manca l’indirizzo del mittente: aggiungilo nelle impostazioni di Packlink.';
+  }catch(e){ es.style.color='var(--red)'; es.textContent=e.message; }
+}
+
+// ── Finestra spedizione dall'ordine ──
+async function spedApri(id){
+  const o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o) return;
+  const tit='📦 Spedizione — '+_esc(o.num), chiudi=[{label:'Chiudi',action:'closeModal()'}];
+  showModal(tit,'<div style="font-size:13px;color:var(--ink2)">Carico…</div>',chiudi);
+  let c; try{ c=await _plCarica(true); }catch(e){ return showModal(tit,`<div style="color:var(--red);font-size:13px">${_esc(e.message)}</div>`,chiudi); }
+  const s=o.indirizzoSpedizione||{}, pz=String(o.cliente||'').trim().split(/\s+/);
+  const righe=(o.righe&&o.righe.length)?o.righe:[{prodotto:o.prodotto,prodottoNome:o.prodottoNome}];
+  const grandi=righe.filter(r=>r.prodotto!=='GLACETTE'), conGlac=grandi.length>0&&grandi.length<righe.length;
+  const colli=(grandi.length?grandi:righe).map(r=>{ const m=c.imballi.find(x=>x.cod===r.prodotto); return {nome:r.prodotto||r.prodottoNome||'Collo',l:m?m.l:0,w:m?m.w:0,h:m?m.h:0,kg:m?m.kg:0}; });
+  _pl={ id, num:o.num, chiave:!!c.chiave, conGlac, colli, servizi:null, scelto:-1, avviso:'', occupato:false, versione:0,
+    d:{ nome:pz[0]||'', cognome:pz.slice(1).join(' '), via:s.via||'', cap:String(s.cap||'').trim(), citta:String(s.citta||'').trim(), tel:o.tel||'', email:o.email||'', contenuto:'Mobili', valore:o.prezzoTotale||0 } };
+  _plFinestra();
+}
+function _plFinestra(){
+  const o=(DB.get('ordini')||[]).find(x=>x.id===_pl.id)||{}, d=_pl.d, gia=o.spedizioni||[];
+  const campo=(k,t,w,tipo)=>`<label style="flex:1 1 ${w}px;min-width:0;font-size:11px;color:var(--ink3)">${t}<input type="${tipo||'text'}" value="${_esc(d[k])}" oninput="_pl.d.${k}=this.value;_plInvalida()" style="width:100%"></label>`;
+  const html=`
+    ${gia.map((g,i)=>`<div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">
+      <b>${g.stato==='annullata'?'Spedizione annullata':'Spedizione già preparata'}</b> il ${fmtDate(g.ts)} · ${_esc(g.corriere)} ${_esc(g.servizio)} · ritiro ${fmtDate(g.ritiro)}<br>
+      <span class="text-mono" style="font-size:11px">${_esc(g.ref)}</span>${g.tracking?`<br>Tracking: <b>${_esc(g.tracking)}</b>`:''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" onclick="spedAggiorna(${i})">↻ Stato, etichetta e tracking</button><a class="btn btn-sm" href="${PL_WEB}" target="_blank" rel="noopener">Apri Packlink${g.stato==='bozza'?' per pagare':''}</a></div>
+      <div id="pl-agg-${i}" style="font-size:12px;margin-top:6px"></div></div>`).join('')}
+    ${_pl.chiave?'':`<div style="background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">Manca la chiave Packlink: inseriscila in <b>Impostazioni → Spedizioni Packlink</b>.</div>`}
+    <div class="scheda-section-title">Destinatario</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">${campo('nome','Nome',130)}${campo('cognome','Cognome',130)}${campo('via','Via e numero',270)}${campo('cap','CAP',70)}${campo('citta','Paese',180)}${campo('tel','Telefono',130,'tel')}${campo('email','Email',180)}</div>
+    <div class="scheda-section-title">Colli (cm e kg)</div><div id="pl-colli"></div>
+    ${_pl.conGlac?'<div style="font-size:12px;color:var(--ink2);margin-top:4px">La glacette è considerata dentro l’imballo della botte. Se parte a parte, aggiungi un collo.</div>':''}
+    <button class="btn btn-sm" style="margin:8px 0 14px" onclick="_pl.colli.push({nome:'Collo',l:0,w:0,h:0,kg:0});_plColli();_plInvalida()">+ Aggiungi collo</button>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">${campo('contenuto','Contenuto',180)}${campo('valore','Valore merce €',120,'number')}</div>
+    <button class="btn btn-primary" id="pl-cerca" onclick="spedPrezzi()" style="width:100%;justify-content:center">Cerca corrieri, prezzi e giorni di ritiro</button>
+    <div id="pl-esito" style="margin-top:12px"></div>`;
+  showModal('📦 Spedizione — '+_esc(_pl.num), html, [{label:'Chiudi',action:'closeModal()'}]);
+  _plColli();
+}
+function _plColli(){
+  const el=document.getElementById('pl-colli'); if(!el) return;
+  const n=(i,k,t)=>`<label style="flex:1 1 52px;min-width:0;font-size:10px;color:var(--ink3)">${t}<input type="number" inputmode="decimal" min="0" step="any" value="${_pl.colli[i][k]||''}" oninput="_pl.colli[${i}].${k}=_plNum(this.value);_plInvalida()" style="width:100%;padding:6px"></label>`;
+  el.innerHTML=_pl.colli.map((x,i)=>`<div style="padding:6px 0"><div style="font-size:12px;font-family:var(--mono);margin-bottom:2px">${_esc(x.nome)}${x.l?'':' <span style="color:var(--red)">— misure mancanti</span>'}</div>
+    <div style="display:flex;gap:6px;align-items:flex-end">${n(i,'l','Lungh.')}${n(i,'w','Largh.')}${n(i,'h','Alt.')}${n(i,'kg','Kg')}${_pl.colli.length>1?`<button class="btn btn-sm" aria-label="Togli collo" onclick="_pl.colli.splice(${i},1);_plColli();_plInvalida()" style="height:34px">✕</button>`:''}</div></div>`).join('');
+}
+// Qualsiasi modifica ai dati rende vecchi i prezzi trovati: si ricercano.
+function _plInvalida(){ _pl.versione++; if(!_pl.servizi) return; _pl.servizi=null; _pl.scelto=-1; const e=document.getElementById('pl-esito'); if(e) e.innerHTML='<div style="font-size:12px;color:var(--ink2)">Hai cambiato i dati: cerca di nuovo i prezzi.</div>'; }
+function _plErr(t){ const e=document.getElementById('pl-esito'); if(e) e.innerHTML=`<div style="color:var(--red);font-size:13px">${_esc(t)}</div>`; }
+function _plControlla(){
+  const d=_pl.d, e=[];
+  if(!d.nome.trim()||!d.cognome.trim()) e.push('nome e cognome');
+  if(!d.via.trim()) e.push('via'); else if(!/\d/.test(d.via)&&!/\bsnc\b/i.test(d.via)) e.push('numero civico (o «snc»)');
+  if(!/^\d{5}$/.test(d.cap.trim())) e.push('CAP di 5 cifre');
+  if(!d.citta.trim()) e.push('paese');
+  if(_plTel(d.tel).replace('+','').length<8) e.push('telefono');
+  if(!/^\S+@\S+\.\S+$/.test(d.email.trim())) e.push('email');
+  if(!d.contenuto.trim()) e.push('contenuto');
+  if(!_plNum(d.valore)) e.push('valore merce');
+  if(_pl.colli.some(c=>!c.l||!c.w||!c.h||!c.kg)) e.push('misure e peso dei colli');
+  return e;
+}
+const _plPacchi = () => _pl.colli.map(c=>({width:Math.ceil(c.w),height:Math.ceil(c.h),length:Math.ceil(c.l),weight:Math.round(c.kg*100)/100}));
+// Il paese scritto esiste per quel CAP? (Packlink conosce le coppie CAP–paese)
+async function _plAvvisoCap(cap,citta){
+  try{
+    const r=await _plChiama('GET','locations/postalcodes/IT/'+encodeURIComponent(cap));
+    const nomi=[...new Set((Array.isArray(r)?r:[]).map(x=>x&&x.city&&(x.city.name||x.city)).filter(x=>typeof x==='string'))];
+    if(!nomi.length) return 'Packlink non riconosce il CAP '+cap+'.';
+    const n=_normComune(citta);
+    if(nomi.some(x=>{ const y=_normComune(x); return y===n||y.includes(n)||n.includes(y); })) return '';
+    return 'Con il CAP '+cap+' Packlink conosce: '+nomi.slice(0,6).join(', ')+'. Qui c’è scritto «'+citta+'».';
+  }catch(e){ return 'Non sono riuscito a controllare che CAP e paese corrispondano: verificali a mano.'; }
+}
+function _plGiorni(s){
+  const a=s.available_dates||{};
+  return Object.keys(a).filter(k=>/^\d{4}\/\d{2}\/\d{2}$/.test(k)).sort().map(k=>{ const v=a[k], h=(typeof v==='string'?v:JSON.stringify(v||'')).match(/\d{2}:\d{2}/g)||[]; return {g:k,ore:h.length>1?h[0]+'-'+h[1]:''}; });
+}
+async function spedPrezzi(){
+  if(_pl.occupato) return;
+  const m=_plControlla(); if(m.length) return _plErr('Manca o non va bene: '+m.join(', ')+'.');
+  const pl=_pl, ver=pl.versione; pl.occupato=true;
+  const b=document.getElementById('pl-cerca'); b.disabled=true; b.textContent='Cerco…';
+  try{
+    const mag=await _plChiama('GET','clients/warehouses'); const da=(mag||[]).find(x=>x.default_selection)||(mag||[])[0];
+    if(!da) throw new Error('Su Packlink manca l’indirizzo del mittente: aggiungilo nelle impostazioni di Packlink.');
+    const q=new URLSearchParams({'from[country]':da.country,'from[zip]':da.postal_code,'to[country]':'IT','to[zip]':pl.d.cap.trim(),source:'PRO'});
+    _plPacchi().forEach((p,i)=>Object.keys(p).forEach(k=>q.set(`packages[${i}][${k}]`,p[k])));
+    const [ser,avv]=await Promise.all([_plChiama('GET','services?'+q),_plAvvisoCap(pl.d.cap.trim(),pl.d.citta.trim())]);
+    if(_pl!==pl || pl.versione!==ver) return;   // nel frattempo i dati sono cambiati
+    // solo ritiro in laboratorio e consegna a casa del cliente, dal meno caro
+    pl.mittente=da; pl.avviso=avv; pl.scelto=-1;
+    pl.servizi=(Array.isArray(ser)?ser:[]).filter(s=>s.price&&!s.dropoff&&!s.delivery_to_parcelshop&&_plGiorni(s).length).sort((x,y)=>x.price.total_price-y.price.total_price);
+    _plServizi();
+  }catch(e){ if(_pl===pl) _plErr(e.message); }
+  finally{ pl.occupato=false; const b2=document.getElementById('pl-cerca'); if(b2&&_pl===pl){ b2.disabled=false; b2.textContent='Cerca corrieri, prezzi e giorni di ritiro'; } }
+}
+function _plServizi(){
+  const el=document.getElementById('pl-esito'); if(!el) return;
+  if(!_pl.servizi.length) return _plErr('Nessun corriere con ritiro e consegna a domicilio per questi colli.');
+  const s=_pl.servizi[_pl.scelto], da=_pl.mittente;
+  const euro=n=>Number(n).toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2});
+  el.innerHTML=`<div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Ritiro presso: ${_esc([da.company||[da.name,da.surname].filter(Boolean).join(' '),da.address,da.postal_code,da.city].filter(Boolean).join(', '))}</div>
+    ${_pl.servizi.map((x,i)=>`<label style="display:flex;gap:10px;align-items:center;border:1px solid ${i===_pl.scelto?'var(--accent)':'var(--border2)'};border-radius:var(--radius);padding:9px 10px;margin-bottom:6px;cursor:pointer;font-size:13px">
+      <input type="radio" name="pl-serv" style="width:auto" ${i===_pl.scelto?'checked':''} onchange="_pl.scelto=${i};_plServizi()"><span style="flex:1;min-width:0"><b>${_esc(x.carrier_name)}</b> ${_esc(x.name)}${x.transit_time?`<br><span style="font-size:11px;color:var(--ink3)">${_esc(String(x.transit_time).replace(/DAYS?/i,'giorni').replace(/HOURS?/i,'ore'))}</span>`:''}</span><b style="white-space:nowrap">${euro(x.price.total_price)} €</b></label>`).join('')}
+    ${s?`<label style="display:block;font-size:11px;color:var(--ink3);margin:8px 0">Giorno del ritiro<select id="pl-giorno" style="width:100%"><option value="">Scegli il giorno…</option>${_plGiorni(s).map(g=>`<option value="${g.g}">${new Date(g.g.replace(/\//g,'-')+'T12:00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}${g.ore?' · '+g.ore:''}</option>`).join('')}</select></label>
+    ${_pl.avviso?`<label style="display:flex;gap:8px;align-items:flex-start;background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px;font-size:13px;margin-bottom:8px"><input type="checkbox" id="pl-ok" style="width:auto;margin-top:2px"><span>⚠ ${_esc(_pl.avviso)}<br><b>Ho controllato: l’indirizzo è giusto.</b></span></label>`:''}
+    <button class="btn btn-primary" id="pl-crea" onclick="spedCrea()" style="width:100%;justify-content:center">Crea bozza su Packlink (non paga)</button><div id="pl-crea-esito" style="font-size:13px;margin-top:8px"></div>`:''}`;
+}
+async function spedCrea(){
+  const pl=_pl, s=pl.servizi&&pl.servizi[pl.scelto], es=document.getElementById('pl-crea-esito'); if(pl.occupato||!s) return;
+  const ko=t=>{ const x=document.getElementById('pl-crea-esito'); if(x){ x.style.color='var(--red)'; x.textContent=t; } else alert(t); };
+  const g=_plGiorni(s).find(x=>x.g===document.getElementById('pl-giorno').value); if(!g) return ko('Scegli il giorno del ritiro.');
+  if(pl.avviso && !document.getElementById('pl-ok').checked) return ko('Controlla l’indirizzo e spunta la conferma, oppure correggilo qui sopra.');
+  const gia=(((DB.get('ordini')||[]).find(x=>x.id===pl.id)||{}).spedizioni||[]).filter(x=>x.stato!=='annullata');
+  if(gia.length && !confirm('Per questo ordine c’è già una spedizione preparata il '+fmtDate(gia[gia.length-1].ts)+'.\n\nCrearne un’altra?')) return;
+  pl.occupato=true; const b=document.getElementById('pl-crea'); b.disabled=true; es.style.color='var(--ink2)'; es.textContent='Creo la bozza…';
+  const d=pl.d, da=pl.mittente, pacchi=_plPacchi();
+  const bozza={ platform:'PRO', platform_country:'IT', source:'PRO', service:s.name, carrier:s.carrier_name, service_id:s.id, collection_date:g.g, collection_time:g.ore,
+    content:d.contenuto.replace(/[^\p{L}\p{N} ,.\-]/gu,'').slice(0,60), contentvalue:Math.round(_plNum(d.valore)*100)/100, contentValue_currency:'EUR', content_second_hand:false,
+    shipment_custom_reference:'Ordine '+pl.num, priority:false, has_customs:false, packages:pacchi,
+    from:{ name:da.name, surname:da.surname, company:da.company||'', street1:da.address, street2:'', zip_code:da.postal_code, city:da.city, country:da.country, phone:da.phone, email:da.email },
+    to:{ name:d.nome.trim(), surname:d.cognome.trim(), company:'', street1:d.via.trim(), street2:'', zip_code:d.cap.trim(), city:d.citta.trim(), country:'IT', phone:_plTel(d.tel), email:d.email.trim() },
+    additional_data:{ selectedWarehouseId:da.id, order_id:String(pl.num), shipping_service_name:s.name } };
+  try{
+    const r=await _plChiama('POST','shipments',bozza), ref=r&&r.reference;
+    if(!ref) throw new Error('Packlink non ha restituito il numero della bozza. Prima di riprovare controlla su Packlink se è stata creata.');
+    const sp={ ref, corriere:s.carrier_name, servizio:s.name, prezzo:s.price.total_price, ritiro:g.g.replace(/\//g,'-'), colli:pacchi, ts:new Date().toISOString(), chi:window.__UTENTE_EMAIL__||null, stato:'bozza' };
+    const ok=await _plScrivi(pl.id, o=>{ o.spedizioni=(o.spedizioni||[]).concat(sp); _ordLog(o,'Bozza spedizione Packlink: '+s.carrier_name+' '+s.name+', ritiro '+fmtDate(sp.ritiro)); }, o=>(o.spedizioni||[]).some(x=>x.ref===ref));
+    if(_pl===pl && document.getElementById('pl-crea')) _plFinestra();
+    if(!ok) alert('La bozza è su Packlink ('+ref+') ma non sono riuscito a segnarla nell’ordine. Non crearne un’altra.');
+  }catch(e){ ko(e.message); }
+  finally{ pl.occupato=false; const b2=document.getElementById('pl-crea'); if(b2) b2.disabled=false; }
+}
+// Scrive nell'ordine; se la collega lo ha appena modificato, riprova una volta sulla versione aggiornata.
+async function _plScrivi(id, cambia, fatto){
+  for(let i=0;i<2;i++){
+    const o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o) return false;
+    const prima=o._updatedAt; cambia(o); await salvaOrdineSingolo(o);
+    if(o._updatedAt!==prima) return true;                       // salvato
+    const dopo=(DB.get('ordini')||[]).find(x=>x.id===id);
+    if(!dopo || dopo===o) return false;                         // errore, non conflitto
+    if(fatto(dopo)) return true;
+  }
+  return false;
+}
+const PL_STATI={ AWAITING_COMPLETION:'Bozza da completare', READY_TO_PURCHASE:'Da pagare su Packlink', PURCHASE_SUCCESS:'Pagata, etichetta in preparazione', CARRIER_PENDING:'Pagata, in attesa del corriere', RETRY:'Pagata, etichetta in preparazione', READY_TO_PRINT:'Pronta: etichetta da stampare', READY_FOR_COLLECTION:'Pronta per il ritiro', COMPLETED:'Pronta per il ritiro', CARRIER_OK:'Pronta per il ritiro', IN_TRANSIT:'In viaggio', OUT_FOR_DELIVERY:'In consegna', DELIVERED:'Consegnata', RETURNED_TO_SENDER:'Tornata al mittente', INCIDENT:'Problema segnalato dal corriere', CANCELED:'Annullata', CARRIER_KO:'Errore del corriere: guarda su Packlink', LABELS_KO:'Errore etichetta: guarda su Packlink', INTEGRATION_KO:'Errore: guarda su Packlink' };
+async function spedAggiorna(i){
+  const pl=_pl, o=(DB.get('ordini')||[]).find(x=>x.id===pl.id), g=o&&(o.spedizioni||[])[i]; if(!g) return;
+  const el=document.getElementById('pl-agg-'+i); el.style.color=''; el.textContent='Controllo su Packlink…';
+  try{
+    const r=await _plChiama('GET','shipments/'+encodeURIComponent(g.ref)), st=String((r&&r.state)||'');
+    const t=(Array.isArray(r&&r.trackings)?r.trackings:[]).filter(x=>typeof x==='string'&&x).join(', ');
+    const daPagare=/^(AWAITING_COMPLETION|READY_TO_PURCHASE)$/.test(st);
+    let et=[]; if(st && !daPagare && st!=='CANCELED'){ try{ et=await _plChiama('GET','shipments/'+encodeURIComponent(g.ref)+'/labels'); }catch(e){} }
+    const sicuro=u=>typeof u==='string'&&/^https?:\/\//i.test(u); et=(Array.isArray(et)?et:[]).filter(sicuro);
+    const stato=!st?g.stato:(st==='CANCELED'?'annullata':(daPagare?'bozza':'attiva'));
+    if((t&&t!==g.tracking)||stato!==g.stato) await _plScrivi(pl.id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===g.ref); if(y){ if(t) y.tracking=t; y.stato=stato; } }, x=>(x.spedizioni||[]).some(z=>z.ref===g.ref&&z.stato===stato&&(!t||z.tracking===t)));
+    const e2=document.getElementById('pl-agg-'+i); if(!e2) return;
+    e2.innerHTML=`<b>${_esc(PL_STATI[st]||st||'Stato sconosciuto')}</b>${t?' · Tracking '+_esc(t):''}<br>
+      ${et.map((u,n)=>`<a class="btn btn-sm" href="${_esc(u)}" target="_blank" rel="noopener" style="margin:6px 6px 0 0">🖨 Etichetta${et.length>1?' '+(n+1):''}</a>`).join('')}${sicuro(r&&r.tracking_url)?`<a class="btn btn-sm" href="${_esc(r.tracking_url)}" target="_blank" rel="noopener" style="margin-top:6px">Segui il pacco</a>`:''}`;
+  }catch(e){ const x=document.getElementById('pl-agg-'+i); if(x){ x.style.color='var(--red)'; x.textContent=e.message; } }
 }
 
 // ─── EXPORT / IMPORT ─────────────────────────────────────────────────────────
