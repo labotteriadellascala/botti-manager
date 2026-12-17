@@ -12312,13 +12312,13 @@ async function spedApri(id){
   const righe=(o.righe&&o.righe.length)?o.righe:[{prodotto:o.prodotto,prodottoNome:o.prodottoNome}];
   const grandi=righe.filter(r=>r.prodotto!=='GLACETTE'), conGlac=grandi.length>0&&grandi.length<righe.length;
   const colli=(grandi.length?grandi:righe).map(r=>{ const m=c.imballi.find(x=>x.cod===r.prodotto); return {nome:r.prodotto||r.prodottoNome||'Collo',l:m?m.l:0,w:m?m.w:0,h:m?m.h:0,kg:m?m.kg:0}; });
-  _pl={ id, num:o.num, chiave:!!c.chiave, conGlac, colli, servizi:null, scelto:-1, avviso:'', occupato:false, versione:0,
+  _pl={ id, num:o.num, chiave:!!c.chiave, conGlac, colli, servizi:null, scelto:-1, avviso:'', paesi:[], occupato:false, versione:0,
     d:{ nome:pz[0]||'', cognome:pz.slice(1).join(' '), via:s.via||'', cap:String(s.cap||'').trim(), citta:String(s.citta||'').trim(), tel:o.tel||'', email:o.email||'', contenuto:'Mobili', valore:o.prezzoTotale||0 } };
   _plFinestra();
 }
 function _plFinestra(){
   const o=(DB.get('ordini')||[]).find(x=>x.id===_pl.id)||{}, d=_pl.d, gia=o.spedizioni||[];
-  const campo=(k,t,w,tipo)=>`<label style="flex:1 1 ${w}px;min-width:0;font-size:11px;color:var(--ink3)">${t}<input type="${tipo||'text'}" value="${_esc(d[k])}" oninput="_pl.d.${k}=this.value;_plInvalida()" style="width:100%"></label>`;
+  const campo=(k,t,w,tipo)=>`<label style="flex:1 1 ${w}px;min-width:0;font-size:11px;color:var(--ink3)">${t}<input id="pl-${k}" type="${tipo||'text'}" value="${_esc(d[k])}" oninput="_pl.d.${k}=this.value;_plInvalida()" style="width:100%"></label>`;
   const html=`
     ${gia.map((g,i)=>`<div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">
       <b>${g.stato==='annullata'?'Spedizione annullata':'Spedizione già preparata'}</b> il ${fmtDate(g.ts)} · ${_esc(g.corriere)} ${_esc(g.servizio)} · ritiro ${fmtDate(g.ritiro)}<br>
@@ -12362,13 +12362,17 @@ function _plControlla(){
 const _plPacchi = () => _pl.colli.map(c=>({width:Math.ceil(c.w),height:Math.ceil(c.h),length:Math.ceil(c.l),weight:Math.round(c.kg*100)/100}));
 // Il paese scritto esiste per quel CAP? (Packlink conosce le coppie CAP–paese)
 async function _plAvvisoCap(cap,citta){
+  _pl.paesi=[];
   try{
     const r=await _plChiama('GET','locations/postalcodes/IT/'+encodeURIComponent(cap));
     const nomi=[...new Set((Array.isArray(r)?r:[]).map(x=>x&&x.city&&(x.city.name||x.city)).filter(x=>typeof x==='string'))];
     if(!nomi.length) return 'Packlink non riconosce il CAP '+cap+'.';
-    const n=_normComune(citta);
-    if(nomi.some(x=>{ const y=_normComune(x); return y===n||y.includes(n)||n.includes(y); })) return '';
-    return 'Con il CAP '+cap+' Packlink conosce: '+nomi.slice(0,6).join(', ')+'. Qui c’è scritto «'+citta+'».';
+    const nz=t=>_normComune(t).replace(/^s /,'san ').replace(/ s /g,' san ').replace(/ (nell|nel|in) /g,' '), n=nz(citta);
+    if(nomi.some(x=>{ const y=nz(x); return y===n||y.includes(n)||n.includes(y); })) return '';
+    // i nomi più simili per primi: si toccano per correggere il paese
+    const simile=x=>{ const a=nz(x).split(' '), b=n.split(' '); return a.filter(w=>w.length>2&&b.includes(w)).length; };
+    _pl.paesi=nomi.sort((x,y)=>simile(y)-simile(x)).slice(0,8);
+    return 'Con il CAP '+cap+' Packlink non conosce «'+citta+'».';
   }catch(e){ return 'Non sono riuscito a controllare che CAP e paese corrispondano: verificali a mano.'; }
 }
 function _plGiorni(s){
@@ -12403,8 +12407,15 @@ function _plServizi(){
     ${_pl.servizi.map((x,i)=>`<label style="display:flex;gap:10px;align-items:center;border:1px solid ${i===_pl.scelto?'var(--accent)':'var(--border2)'};border-radius:var(--radius);padding:9px 10px;margin-bottom:6px;cursor:pointer;font-size:13px">
       <input type="radio" name="pl-serv" style="width:auto" ${i===_pl.scelto?'checked':''} onchange="_pl.scelto=${i};_plServizi()"><span style="flex:1;min-width:0"><b>${_esc(x.carrier_name)}</b> ${_esc(x.name)}${x.transit_time?`<br><span style="font-size:11px;color:var(--ink3)">${_esc(String(x.transit_time).replace(/DAYS?/i,'giorni').replace(/HOURS?/i,'ore'))}</span>`:''}</span><b style="white-space:nowrap">${euro(x.price.total_price)} €</b></label>`).join('')}
     ${s?`<label style="display:block;font-size:11px;color:var(--ink3);margin:8px 0">Giorno del ritiro<select id="pl-giorno" style="width:100%"><option value="">Scegli il giorno…</option>${_plGiorni(s).map(g=>`<option value="${g.g}">${new Date(g.g.replace(/\//g,'-')+'T12:00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}${g.ore?' · '+g.ore:''}</option>`).join('')}</select></label>
+    ${_pl.avviso&&_pl.paesi.length?`<div style="font-size:12px;margin-bottom:6px">Paesi con questo CAP, tocca quello giusto:<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${_pl.paesi.map((p,i)=>`<button type="button" class="btn btn-sm" onclick="_plUsaPaese(${i})">${_esc(p)}</button>`).join('')}</div></div>`:''}
     ${_pl.avviso?`<label style="display:flex;gap:8px;align-items:flex-start;background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px;font-size:13px;margin-bottom:8px"><input type="checkbox" id="pl-ok" style="width:auto;margin-top:2px"><span>⚠ ${_esc(_pl.avviso)}<br><b>Ho controllato: l’indirizzo è giusto.</b></span></label>`:''}
     <button class="btn btn-primary" id="pl-crea" onclick="spedCrea()" style="width:100%;justify-content:center">Crea bozza su Packlink (non paga)</button><div id="pl-crea-esito" style="font-size:13px;margin-top:8px"></div>`:''}`;
+}
+// Il paese non cambia il prezzo (conta il CAP): correggo senza rifare la ricerca e senza perdere il giorno scelto.
+function _plUsaPaese(i){
+  const g=(document.getElementById('pl-giorno')||{}).value||''; _pl.d.citta=_pl.paesi[i]; _pl.avviso=''; _pl.paesi=[];
+  const inp=document.getElementById('pl-citta'); if(inp) inp.value=_pl.d.citta;
+  _plServizi(); const s=document.getElementById('pl-giorno'); if(s) s.value=g;
 }
 async function spedCrea(){
   const pl=_pl, s=pl.servizi&&pl.servizi[pl.scelto], es=document.getElementById('pl-crea-esito'); if(pl.occupato||!s) return;
