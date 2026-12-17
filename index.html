@@ -548,12 +548,20 @@ body.nest-modo #pianif-root .pf-card[data-pfkind="o"], body.nest-modo #kanban-bo
 body.nest-modo #pianif-root .pf-card[data-pfkind="o"] button, body.nest-modo #kanban-board .kcard button{opacity:.3;pointer-events:none}
 body.nest-modo .pf-card[data-pfkind="o"] .pf-handle{visibility:hidden}
 body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-bottom:130px}
-#nest-barra{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:90;width:max-content;max-width:calc(100vw - 20px);box-sizing:border-box;background:var(--ink);color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px}
-#nest-barra .nest-testo{flex:1 1 200px;min-width:0;line-height:1.35}
-#nest-barra .nest-tasti{display:flex;gap:6px;flex-wrap:wrap}
-#nest-barra .nest-chiaro{background:transparent;border-color:rgba(255,255,255,.35);color:#fff}
+#nest-barra,#calc-barra{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:90;width:max-content;max-width:calc(100vw - 20px);box-sizing:border-box;background:var(--ink);color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px}
+#nest-barra .nest-testo,#calc-barra .nest-testo{flex:1 1 200px;min-width:0;line-height:1.35}
+#nest-barra .nest-tasti,#calc-barra .nest-tasti{display:flex;gap:6px;flex-wrap:wrap}
+#nest-barra .nest-chiaro,#calc-barra .nest-chiaro{background:transparent;border-color:rgba(255,255,255,.35);color:#fff}
 @media(max-width:768px){body.nest-modo #pianif-root .pf-card::after,body.nest-modo #kanban-board .kcard::after{right:auto!important;left:-8px;top:-8px!important}}
-@media print{#nest-barra{display:none!important}}
+@media print{#nest-barra,#calc-barra{display:none!important}}
+/* ─── Somma delle card scelte (v3.78): stessa scelta a clic del nesting ─── */
+#calc-barra{width:560px}
+.calc-tel{display:none}
+@media(max-width:768px){.topbar-actions .calc-pc{display:none}.calc-tel{display:inline-flex}}
+#calc-barra .calc-tot{font-size:24px;font-weight:700;font-family:var(--mono);line-height:1.2;white-space:nowrap}
+#calc-barra .calc-voci{font-size:11px;opacity:.75;max-height:48px;overflow:auto;margin-top:2px}
+#calc-barra .calc-scelta{display:flex;flex:1 1 100%;gap:6px}
+#calc-barra .calc-scelta button{flex:1;justify-content:center;min-height:36px}
 </style>
 </head>
 <body>
@@ -580,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione: misure e peso scritti la prima volta restano salvati per quel modello">v3.77 — 17/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano produzione: 🧮 Somma le card scelte (fatturato totale o saldo rimanente)">v3.78 — 17/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -877,6 +885,7 @@ td.fin-in{color:var(--green);font-weight:500}
       <label for="kf-ordina" style="font-size:11px;font-family:var(--mono);text-transform:uppercase;letter-spacing:0.08em;color:var(--ink3)">Ordina in base a</label>
       <select id="kf-ordina" onchange="kfOrdinaCambia(this.value)" style="flex:1 1 190px;max-width:280px;height:38px"></select>
       <button type="button" class="btn btn-sm" id="kf-ordina-verso" onclick="kfOrdinaInverti()" title="Inverti l'ordine" style="display:none;height:38px"></button>
+      <button type="button" class="btn btn-sm calc-tel" onclick="apriSommaCard()" style="height:38px">🧮 Somma card</button>
     </div>
   </div>
   <div id="kf-attivi" style="display:none;margin-bottom:10px"></div>
@@ -1387,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.77';
+window.APP_VERSION = '3.78';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3963,6 +3972,7 @@ function nav(page, el) {
   }
   window._paginaCorrente = page;
   if(window._nestModo && !PAGINE_PRODUZIONE.includes(page)) nestModoEsci();
+  if(window._calcModo && !PAGINE_PRODUZIONE.includes(page)) calcModoEsci();
   closeSidebar();
   const combinata = PAGINE_PRODUZIONE.includes(page);
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
@@ -3992,7 +4002,7 @@ function nav(page, el) {
   actions.innerHTML = '';
   actions.style.display = '';   // il Registro Finanziario (schede ≠ Movimenti) la nasconde: va rimostrata a ogni cambio pagina
   if(page==='ordini') actions.innerHTML=`<button class="btn btn-primary" onclick="nav('nuovo-ordine',document.querySelector('.nav-item:nth-child(3)'))">+ Nuovo ordine</button> <button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
-  if(page==='produzione') actions.innerHTML=`<button class="btn btn-sm" onclick="apriNestingCommesse()" title="Scegli le commesse cliccando le card, poi il materiale: si apre il nesting con i pezzi già caricati">✂ Nesting</button> <button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
+  if(page==='produzione') actions.innerHTML=`<button class="btn btn-sm" onclick="apriNestingCommesse()" title="Scegli le commesse cliccando le card, poi il materiale: si apre il nesting con i pezzi già caricati">✂ Nesting</button> <button class="btn btn-sm calc-pc" onclick="apriSommaCard()" title="Somma gli importi delle card che scegli: fatturato totale o saldo rimanente">🧮 Somma</button> <button class="btn btn-sm" onclick="mostraUltimeAzioni()" title="Ultimi cambi di stato su tutti gli ordini, con ↩ Riporta a… per annullare un clic accidentale">🕓 Ultime azioni</button>`;
   if(page==='prodotti') actions.innerHTML=`<button class="btn btn-primary" onclick="showModalNuovoProdotto()">+ Nuovo prodotto</button>`;
 
 
@@ -6377,7 +6387,7 @@ function _pfInitDnD(){
 function _pfDown(e){
   if(typeof e.button==='number' && e.button!==0) return;               // solo tasto sinistro
   const card=e.target.closest('.pf-card'); if(!card) return;
-  if(window._nestModo && card.dataset.pfkind==='o') return;            // scelta commesse per il nesting: il tocco spunta, non trascina
+  if((window._nestModo || window._calcModo) && card.dataset.pfkind==='o') return;            // scelta commesse per il nesting: il tocco spunta, non trascina
   if(e.target.closest('button,input,a,select,textarea,label')) return; // i controlli restano cliccabili
   if(e.pointerType!=='mouse' && !e.target.closest('.pf-handle')) return; // su touch si trascina SOLO dalla maniglia ⠿ (per non rompere lo scroll)
   _pfDrag={ card, id:card.dataset.pfid, kind:card.dataset.pfkind, x0:e.clientX, y0:e.clientY,
@@ -7148,6 +7158,7 @@ function renderProduzione() {
       }).join('')}
     </div>`;
   }).join('');
+  _calcAggiorna();   // v3.78: la somma segue dati e filtri
 }
 
 function calcolaSaldo(o) {
@@ -7700,6 +7711,7 @@ const _NEST_ETICH = {'Inserito':'Inserito','Da sviluppare':'Da sviluppare','In l
 window._nestModo = false;
 window.apriNestingCommesse = function(){
   if(window._nestModo){ nestModoEsci(); return; }
+  if(window._calcModo) calcModoEsci();
   window._nestSel = new Set();
   window._nestModo = true;
   document.body.classList.add('nest-modo');
@@ -7748,6 +7760,73 @@ document.addEventListener('click', function(e){
 }, true);
 document.addEventListener('keydown', function(e){
   if(e.key==='Escape' && window._nestModo && !(document.getElementById('modal-root')||{}).innerHTML) nestModoEsci();
+});
+
+// ─── SOMMA DELLE CARD SCELTE (v3.78) ─────────────────────────────────────────
+// Stessi numeri del piano: fatturato = prezzo pieno dell'ordine (come "Valore totale" di colonna),
+// saldo = calcolaSaldo (come "Saldo" sulla card). Solo lettura: non modifica gli ordini.
+window._calcModo = false;
+window._calcSel = new Set();
+window._calcTipo = 'totale';
+window.apriSommaCard = function(){
+  if(window._calcModo){ calcModoEsci(); return; }
+  if(window._nestModo) nestModoEsci();
+  window._calcSel = new Set();
+  window._calcModo = true;
+  document.body.classList.add('nest-modo');
+  _calcAggiorna();
+};
+window.calcModoEsci = function(){
+  window._calcModo = false;
+  window._calcSel = new Set();
+  document.body.classList.remove('nest-modo');
+  ['calc-barra','calc-sel-css'].forEach(id=>{ const el=document.getElementById(id); if(el) el.remove(); });
+};
+window.calcTipo = function(t){ window._calcTipo = t; _calcAggiorna(); };
+window.calcSvuota = function(){ window._calcSel = new Set(); _calcAggiorna(); };
+function _calcEuro(n){
+  const v = Math.round(n*100)/100;
+  return v.toLocaleString('it-IT', {minimumFractionDigits:Number.isInteger(v)?0:2, maximumFractionDigits:2})+' €';
+}
+function _calcAggiorna(){
+  if(!window._calcModo) return;
+  const scelti = (DB.get('ordini')||[]).filter(o=>window._calcSel.has(String(o.id))).sort((a,b)=>String(a.num).localeCompare(String(b.num),'it',{numeric:true}));
+  const saldo = window._calcTipo==='saldo';
+  const val = o => saldo ? calcolaSaldo(o) : (Number(o.prezzoTotale)||0);
+  const n = scelti.length, tot = scelti.reduce((s,o)=>s+val(o),0);
+  let st = document.getElementById('calc-sel-css');
+  if(!st){ st = document.createElement('style'); st.id = 'calc-sel-css'; document.head.appendChild(st); }
+  const sel = suff => scelti.map(o=>{ const id = JSON.stringify(String(o.id)); return '#pianif-root .pf-card[data-pfkind="o"][data-pfid='+id+']'+suff+',#kanban-board .kcard[data-ordid='+id+']'+suff; }).join(',');
+  st.textContent = n
+    ? sel('')+'{outline:3px solid var(--green);outline-offset:-1px}' +
+      sel('::after')+'{content:"✓";position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;background:var(--green);color:#fff;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center}'
+    : '';
+  // Le card scelte e poi nascoste da un filtro restano nella somma: lo dico, altrimenti il totale sembra sbagliato
+  const visibili = new Set([...document.querySelectorAll('#kanban-board .kcard')].map(c=>c.dataset.ordid));
+  const nascoste = scelti.filter(o=>!visibili.has(String(o.id))).length;
+  let b = document.getElementById('calc-barra');
+  if(!b){ b = document.createElement('div'); b.id = 'calc-barra'; document.body.appendChild(b); }
+  const tasto = (t,nome) => `<button class="btn btn-sm ${window._calcTipo===t?'btn-primary':'nest-chiaro'}" aria-pressed="${window._calcTipo===t}" onclick="calcTipo('${t}')">${nome}</button>`;
+  b.innerHTML = `<div class="calc-scelta">${tasto('totale','Fatturato totale')}${tasto('saldo','Saldo rimanente')}</div>
+    <div class="nest-testo" aria-live="polite">${n
+      ? '<div class="calc-tot">'+_calcEuro(tot)+'</div><div>'+n+(n===1?' ordine scelto':' ordini scelti')+(nascoste?' · '+nascoste+(nascoste===1?' nascosto':' nascosti')+' dai filtri, ma nella somma':'')+'</div><div class="calc-voci">'+scelti.map(o=>'<span style="white-space:nowrap">n. '+_esc(o.num||'—')+': '+_calcEuro(val(o))+'</span>').join(' · ')+'</div>'
+      : '🧮 <b>Somma</b>: clicca le card da sommare'}</div>
+    <div class="nest-tasti">
+      <button class="btn btn-sm nest-chiaro" onclick="calcSvuota()" ${n?'':'disabled style="opacity:.45"'}>Azzera</button>
+      <button class="btn btn-sm nest-chiaro" onclick="calcModoEsci()">Chiudi</button>
+    </div>`;
+}
+document.addEventListener('click', function(e){
+  if(!window._calcModo || !e.target.closest) return;
+  const card = e.target.closest('#pianif-root .pf-card[data-pfkind="o"], #kanban-board .kcard');
+  if(!card) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = String(card.dataset.pfid || card.dataset.ordid);
+  if(!window._calcSel.delete(id)) window._calcSel.add(id);
+  _calcAggiorna();
+}, true);
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape' && window._calcModo && !(document.getElementById('modal-root')||{}).innerHTML) calcModoEsci();
 });
 
 window.nestScegliMateriale = function(elenco){
