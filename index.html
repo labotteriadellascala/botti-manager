@@ -580,7 +580,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Impostazioni: interruttore per i pop-up di backup e promemoria all'apertura">v3.76 — 17/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione: misure e peso scritti la prima volta restano salvati per quel modello">v3.77 — 17/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1387,7 +1387,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.76';
+window.APP_VERSION = '3.77';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12314,6 +12314,31 @@ async function plSalvaChiave(){
   }catch(e){ es.style.color='var(--red)'; es.textContent=e.message; }
 }
 
+// ── Misure imparate dalla prima spedizione (v3.77) ──
+// Solo modelli di serie del catalogo: speciali, generici, voucher e righe «Fuori standard» sono pezzi unici.
+function _plStandard(cod){
+  const p=(DB.get('prodotti')||[]).find(x=>x.id===cod);
+  return !!p && !/special/i.test(p.famiglia||'') && !/^spec/i.test(cod) && cod!=='Generico' && cod!=='VOUCHER FIERA';
+}
+// Aggiunge i modelli che non avevano misure; quelle già salvate non si toccano mai. Ritorna la frase da mostrare.
+async function _plImpara(colli){
+  const nuovi={}; colli.filter(c=>c.cod&&c.l&&c.w&&c.h&&c.kg).forEach(c=>(nuovi[c.cod]=nuovi[c.cod]||[]).push({cod:c.cod,l:c.l,w:c.w,h:c.h,kg:c.kg}));
+  if(!Object.keys(nuovi).length) return '';
+  try{
+    const c=await _plCarica(true), agg=[], diversi=[];
+    Object.values(nuovi).forEach(v=>{
+      if(c.imballi.some(x=>x.cod===v[0].cod)) return;                       // nel frattempo salvato da un collega
+      (v.every(x=>JSON.stringify(x)===JSON.stringify(v[0]))?agg:diversi).push(v[0]);
+    });
+    if(agg.length){
+      await _plSalva('imballi',c.imballi.concat(agg)); _plCfg=null;
+      if(window._plImb){ agg.forEach(a=>{ if(!_plImb.some(x=>x.cod===a.cod)) _plImb.push({...a}); }); _plImbRender(); }   // tabella in Impostazioni già aperta
+    }
+    return [agg.length?'✓ Misure e peso salvati per le prossime volte: '+agg.map(x=>x.cod).join(', ')+'. Si correggono in Impostazioni.':'',
+      diversi.length?'Misure non salvate per '+diversi.map(x=>x.cod).join(', ')+': in questo ordine i colli sono diversi tra loro.':''].filter(Boolean).join(' ');
+  }catch(e){ return 'La bozza è stata creata, ma non ho potuto salvare le misure per le prossime volte: '+e.message; }
+}
+
 // ── Finestra spedizione dall'ordine ──
 async function spedApri(id){
   const o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o) return;
@@ -12321,9 +12346,10 @@ async function spedApri(id){
   showModal(tit,'<div style="font-size:13px;color:var(--ink2)">Carico…</div>',chiudi);
   let c; try{ c=await _plCarica(true); }catch(e){ return showModal(tit,`<div style="color:var(--red);font-size:13px">${_esc(e.message)}</div>`,chiudi); }
   const s=o.indirizzoSpedizione||{}, pz=String(o.cliente||'').trim().split(/\s+/);
-  const righe=(o.righe&&o.righe.length)?o.righe:[{prodotto:o.prodotto,prodottoNome:o.prodottoNome}];
+  const tutte=(o.righe&&o.righe.length)?o.righe:[{prodotto:o.prodotto,prodottoNome:o.prodottoNome,fuoriStandard:o.fuoriStandard}];
+  const senzaV=tutte.filter(r=>r.prodotto!=='VOUCHER FIERA'), righe=senzaV.length?senzaV:tutte;   // il voucher non è un pacco
   const grandi=righe.filter(r=>r.prodotto!=='GLACETTE'), conGlac=grandi.length>0&&grandi.length<righe.length;
-  const colli=(grandi.length?grandi:righe).map(r=>{ const m=c.imballi.find(x=>x.cod===r.prodotto); return {nome:r.prodotto||r.prodottoNome||'Collo',l:m?m.l:0,w:m?m.w:0,h:m?m.h:0,kg:m?m.kg:0}; });
+  const colli=(grandi.length?grandi:righe).map(r=>{ const m=c.imballi.find(x=>x.cod===r.prodotto); return {nome:r.prodotto||r.prodottoNome||'Collo',l:m?m.l:0,w:m?m.w:0,h:m?m.h:0,kg:m?m.kg:0, fs:!!r.fuoriStandard, cod:(!m&&!r.fuoriStandard&&_plStandard(r.prodotto))?r.prodotto:''}; });
   _pl={ id, num:o.num, chiave:!!c.chiave, conGlac, colli, servizi:null, scelto:-1, avviso:'', paesi:[], occupato:false, versione:0,
     d:{ nome:pz[0]||'', cognome:pz.slice(1).join(' '), via:s.via||'', cap:String(s.cap||'').trim(), citta:String(s.citta||'').trim(), tel:o.tel||'', email:o.email||'', contenuto:'Mobili', valore:o.prezzoTotale||0 } };
   _plFinestra();
@@ -12352,7 +12378,7 @@ function _plFinestra(){
 function _plColli(){
   const el=document.getElementById('pl-colli'); if(!el) return;
   const n=(i,k,t)=>`<label style="flex:1 1 52px;min-width:0;font-size:10px;color:var(--ink3)">${t}<input type="number" inputmode="decimal" min="0" step="any" value="${_pl.colli[i][k]||''}" oninput="_pl.colli[${i}].${k}=_plNum(this.value);_plInvalida()" style="width:100%;padding:6px"></label>`;
-  el.innerHTML=_pl.colli.map((x,i)=>`<div style="padding:6px 0"><div style="font-size:12px;font-family:var(--mono);margin-bottom:2px">${_esc(x.nome)}${x.l?'':' <span style="color:var(--red)">— misure mancanti</span>'}</div>
+  el.innerHTML=_pl.colli.map((x,i)=>`<div style="padding:6px 0"><div style="font-size:12px;font-family:var(--mono);margin-bottom:2px">${_esc(x.nome)}${x.l?'':' <span style="color:var(--red)">— misure mancanti</span>'}${x.cod?'<div style="font-family:var(--sans);color:var(--ink2)">Le misure che scrivi restano salvate per questo modello quando crei la bozza.</div>':''}${x.fs?'<div style="font-family:var(--sans);color:var(--amber)">⚠ Fuori standard: controlla misure e peso.</div>':''}</div>
     <div style="display:flex;gap:6px;align-items:flex-end">${n(i,'l','Lungh.')}${n(i,'w','Largh.')}${n(i,'h','Alt.')}${n(i,'kg','Kg')}${_pl.colli.length>1?`<button class="btn btn-sm" aria-label="Togli collo" onclick="_pl.colli.splice(${i},1);_plColli();_plInvalida()" style="height:34px">✕</button>`:''}</div></div>`).join('');
 }
 // Qualsiasi modifica ai dati rende vecchi i prezzi trovati: si ricercano.
@@ -12449,7 +12475,8 @@ async function spedCrea(){
     if(!ref) throw new Error('Packlink non ha restituito il numero della bozza. Prima di riprovare controlla su Packlink se è stata creata.');
     const sp={ ref, corriere:s.carrier_name, servizio:s.name, prezzo:s.price.total_price, ritiro:g.g.replace(/\//g,'-'), colli:pacchi, ts:new Date().toISOString(), chi:window.__UTENTE_EMAIL__||null, stato:'bozza' };
     const ok=await _plScrivi(pl.id, o=>{ o.spedizioni=(o.spedizioni||[]).concat(sp); _ordLog(o,'Bozza spedizione Packlink: '+s.carrier_name+' '+s.name+', ritiro '+fmtDate(sp.ritiro)); }, o=>(o.spedizioni||[]).some(x=>x.ref===ref));
-    if(_pl===pl && document.getElementById('pl-crea')) _plFinestra();
+    const imparato=await _plImpara(pl.colli); pl.colli.forEach(c=>c.cod='');
+    if(_pl===pl && document.getElementById('pl-crea')){ _plFinestra(); if(imparato) document.getElementById('pl-esito').innerHTML=`<div style="font-size:13px;color:var(--ink2)">${_esc(imparato)}</div>`; }
     if(!ok) alert('La bozza è su Packlink ('+ref+') ma non sono riuscito a segnarla nell’ordine. Non crearne un’altra.');
   }catch(e){ ko(e.message); }
   finally{ pl.occupato=false; const b2=document.getElementById('pl-crea'); if(b2) b2.disabled=false; }
