@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione: il giorno del ritiro parte dal primo disponibile">v3.80 — 18/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizioni: il pagamento su Packlink viene controllato da solo">v3.81 — 18/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.80';
+window.APP_VERSION = '3.81';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3639,7 +3639,10 @@ async function caricaOrdiniDaCloud() {
   }
   // Ricompongo ogni ordine nella forma usata dal gestionale:
   // i campi "fissi" (num, cliente, ...) + tutto il contenuto annidato che sta dentro "dati".
-  _cache.ordini = (data || []).map(riga => {
+  _cache.ordini = (data || []).map(_rigaAOrdine);
+  console.log('✔ Ordini caricati dal cloud:', _cache.ordini.length);
+}
+function _rigaAOrdine(riga) {
     const ordine = Object.assign({}, riga.dati || {});
     ordine._id = riga.id;                         // id interno Supabase (per modifiche/cancellazioni)
     ordine.id = riga.id;                          // il gestionale usa 'id': lo faccio coincidere con quello Supabase
@@ -3653,8 +3656,6 @@ async function caricaOrdiniDaCloud() {
     ordine.consegna = riga.consegna;
     ordine.stato = riga.stato;
     return ordine;
-  });
-  console.log('✔ Ordini caricati dal cloud:', _cache.ordini.length);
 }
 
 // Valori di partenza per le liste che ora vivono nel cloud (impostazioni).
@@ -7237,18 +7238,18 @@ function mostraUltimeAzioni(){
     <div style="font-size:12px;color:var(--ink3);margin-bottom:8px">Gli ultimi ${top.length||0} eventi registrati su tutti gli ordini (creazioni e cambi di stato), dal più recente. «↩ Riporta a» annulla un cambio di stato e compare solo se l'ordine è ancora nello stato di quella riga.</div>
     <div style="max-height:60vh;overflow:auto">${body}</div>`, [ {label:'Chiudi', action:'closeModal()'} ]);
 }
-function _toastUndoStato(o, da, a){
+function _toastUndoStato(o, da, a, nota, ms){
   try{
     const vecchio = document.getElementById('undo-stato-toast'); if(vecchio) vecchio.remove();
     if(window._undoStatoTimer) clearTimeout(window._undoStatoTimer);
     const t = document.createElement('div');
     t.id = 'undo-stato-toast';
     t.style.cssText = 'position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99995;background:var(--ink);color:#fff;border-radius:10px;padding:9px 12px;font-size:13px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:92vw;flex-wrap:wrap';
-    t.innerHTML = `<span>Ordine <b>${_esc(String(o.num||''))}</b> → ${_esc(a)}</span>
+    t.innerHTML = `<span>Ordine <b>${_esc(String(o.num||''))}</b> → ${_esc(a)}${nota?'<br><span style="font-size:12px;opacity:.85">'+_esc(nota)+'</span>':''}</span>
       <button class="btn btn-sm" style="background:#fff;border-color:#fff;white-space:nowrap" onclick="document.getElementById('undo-stato-toast').remove();cambiaStato('${o.id}','${da}')">↩ Annulla (torna a ${_esc(da)})</button>
       <button style="background:none;border:none;color:#fff;cursor:pointer;font-size:14px;padding:0 2px" title="Chiudi" onclick="document.getElementById('undo-stato-toast').remove()">✕</button>`;
     document.body.appendChild(t);
-    window._undoStatoTimer = setTimeout(function(){ const x=document.getElementById('undo-stato-toast'); if(x) x.remove(); }, 8000);
+    window._undoStatoTimer = setTimeout(function(){ const x=document.getElementById('undo-stato-toast'); if(x) x.remove(); }, ms||8000);
   }catch(e){}
 }
 
@@ -12432,6 +12433,7 @@ async function spedApri(id){
   _pl={ id, num:o.num, chiave:!!c.chiave, conGlac, colli, servizi:null, scelto:-1, avviso:'', paesi:[], occupato:false, versione:0,
     d:{ nome:pz[0]||'', cognome:pz.slice(1).join(' '), via:s.via||'', cap:String(s.cap||'').trim(), citta:String(s.citta||'').trim(), tel:o.tel||'', email:o.email||'', contenuto:'Mobili', valore:o.prezzoTotale||0 } };
   _plFinestra();
+  (o.spedizioni||[]).forEach((g,i)=>{ if(g.stato!=='annullata') spedAggiorna(i); });   // v3.81: stato ed etichetta subito, senza premere
 }
 function _plFinestra(){
   const o=(DB.get('ordini')||[]).find(x=>x.id===_pl.id)||{}, d=_pl.d, gia=o.spedizioni||[];
@@ -12440,7 +12442,7 @@ function _plFinestra(){
     ${gia.map((g,i)=>`<div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">
       <b>${g.stato==='annullata'?'Spedizione annullata':'Spedizione già preparata'}</b> il ${fmtDate(g.ts)} · ${_esc(g.corriere)} ${_esc(g.servizio)} · ritiro ${fmtDate(g.ritiro)}<br>
       <span class="text-mono" style="font-size:11px">${_esc(g.ref)}</span>${g.tracking?`<br>Tracking: <b>${_esc(g.tracking)}</b>`:''}
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" onclick="spedAggiorna(${i})">↻ Stato, etichetta e tracking</button><a class="btn btn-sm" href="${g.stato==='bozza'?'https://pro.packlink.it/app/checkout/'+encodeURIComponent(g.ref)+'/payment':PL_WEB}" target="_blank" rel="noopener">${g.stato==='bozza'?'Vai al pagamento su Packlink':'Apri Packlink'}</a></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" onclick="spedAggiorna(${i})">↻ Stato, etichetta e tracking</button><a class="btn btn-sm" id="pl-link-${i}" href="${g.stato==='bozza'?'https://pro.packlink.it/app/checkout/'+encodeURIComponent(g.ref)+'/payment':PL_WEB}" target="_blank" rel="noopener">${g.stato==='bozza'?'Vai al pagamento su Packlink':'Apri Packlink'}</a></div>
       <div id="pl-agg-${i}" style="font-size:12px;margin-top:6px"></div></div>`).join('')}
     ${_pl.chiave?'':`<div style="background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px;font-size:13px">Manca la chiave Packlink: inseriscila in <b>Impostazioni → Spedizioni Packlink</b>.</div>`}
     <div class="scheda-section-title">Destinatario</div>
@@ -12573,31 +12575,102 @@ async function _plScrivi(id, cambia, fatto){
   return false;
 }
 const PL_STATI={ AWAITING_COMPLETION:'Da pagare su Packlink', READY_TO_PURCHASE:'Da pagare su Packlink', PURCHASE_SUCCESS:'Pagata, etichetta in preparazione', CARRIER_PENDING:'Pagata, in attesa del corriere', RETRY:'Pagata, etichetta in preparazione', READY_TO_PRINT:'Pronta: etichetta da stampare', READY_FOR_COLLECTION:'Pronta per il ritiro', COMPLETED:'Pronta per il ritiro', CARRIER_OK:'Pronta per il ritiro', IN_TRANSIT:'In viaggio', OUT_FOR_DELIVERY:'In consegna', DELIVERED:'Consegnata', RETURNED_TO_SENDER:'Tornata al mittente', INCIDENT:'Problema segnalato dal corriere', CANCELED:'Annullata', CARRIER_KO:'Errore del corriere: guarda su Packlink', LABELS_KO:'Errore etichetta: guarda su Packlink', INTEGRATION_KO:'Errore: guarda su Packlink' };
+// Rilegge UN ordine dal cloud se nel frattempo è cambiato: così non si scrive sopra le modifiche della collega.
+async function _plRinfresca(id){
+  const o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o||!o._id) return;
+  const { data, error }=await sb.from('ordini').select('*').eq('id',o._id).limit(1);
+  if(error||!data||!data.length) throw new Error('Ordine non leggibile dal cloud: riprova.');
+  if(data[0].updated_at===o._updatedAt) return;
+  const l=DB.get('ordini')||[], k=l.findIndex(x=>x.id===id); if(k>=0) l[k]=_rigaAOrdine(data[0]);
+}
+// Legge lo stato di una spedizione su Packlink e lo riporta nell'ordine. Usata dal pulsante ↻ e dal controllo automatico.
+async function _plVerifica(id, ref){
+  const trova=()=>(((DB.get('ordini')||[]).find(x=>x.id===id)||{}).spedizioni||[]).find(z=>z.ref===ref);
+  const r=await _plChiama('GET','shipments/'+encodeURIComponent(ref)), st=String((r&&r.state)||'');
+  const t=(Array.isArray(r&&r.trackings)?r.trackings:[]).filter(x=>typeof x==='string'&&x).join(', ');
+  const daPagare=/^(AWAITING_COMPLETION|READY_TO_PURCHASE)$/.test(st);
+  const nuovo=g=>!st?g.stato:(st==='CANCELED'?'annullata':(daPagare?'bozza':'attiva'));
+  const serve=g=>g&&((t&&t!==g.tracking)||nuovo(g)!==g.stato||(nuovo(g)==='attiva'&&!g.consegnatoAuto));
+  let daStato=null;
+  if(serve(trova())){
+    await _plRinfresca(id); const g=trova();
+    if(serve(g)){
+      // v3.79: la prima volta che la spedizione risulta pagata l'ordine passa a Consegnato (scelta di Andrea, 18/12/2026).
+      // Una volta sola per spedizione: se poi lo rimetti a mano in un altro stato, i controlli successivi non lo spostano più.
+      const stato=nuovo(g), sposta=stato==='attiva' && !g.consegnatoAuto;
+      const ok=await _plScrivi(id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===ref); if(!y) return; if(t) y.tracking=t; y.stato=stato;
+          if(sposta){ y.consegnatoAuto=true; daStato=null;
+            if(x.stato!=='Consegnato'){ daStato=x.stato; x.stato='Consegnato'; if(!x.dataConsegnato) x.dataConsegnato=new Date().toISOString().slice(0,10); _ordLog(x,'Stato → Consegnato'+(daStato?' (da '+daStato+')':'')+': spedizione pagata su Packlink'); } } },
+        x=>(x.spedizioni||[]).some(z=>z.ref===ref&&z.stato===stato&&(!t||z.tracking===t)&&(!sposta||z.consegnatoAuto)));
+      if(!ok) throw new Error('Stato letto da Packlink, ma non salvato nell’ordine. Riprova.');
+    }
+  }
+  const o=(DB.get('ordini')||[]).find(x=>x.id===id), mosso=!!(daStato && o && o.stato==='Consegnato');
+  if(mosso){ if(typeof renderProduzione==='function') renderProduzione(); if(typeof renderPianificazione==='function') renderPianificazione(); }
+  return { r, st, t, daPagare, mosso, daStato, o, saldo:mosso?calcolaSaldo(o):0 };
+}
+
+// ── Controllo automatico delle spedizioni pagate (v3.81) ──
+// Packlink non avvisa: si guarda all'apertura, al ritorno sulla finestra e, se resta qualcosa da pagare, ancora una volta dopo 40 s
+// (il pagamento può comparire con un po' di ritardo). Silenzioso: se fallisce, ci riprova al ritorno successivo.
+let _plAutoInCorso=false, _plAutoUltimo=0, _plAutoTimer=null;
+async function _plAutoControlla(ripasso){
+  if(!_appAvviata || _plAutoInCorso || document.hidden) return;
+  if(!ripasso && Date.now()-_plAutoUltimo<15000) return;
+  const limite=Date.now()-30*864e5;
+  const coda=()=>(DB.get('ordini')||[]).flatMap(o=>(o.spedizioni||[]).filter(g=>g.stato==='bozza'&&Date.parse(g.ts)>limite).map(g=>({id:o.id,ref:g.ref,ts:g.ts})));
+  const form=()=>{ const n=document.getElementById('page-nuovo-ordine'); return !!(n&&n.classList.contains('active')); };
+  if(!coda().length || form()) return;                              // ordine in modifica: non gli cambio i dati sotto
+  _plAutoInCorso=true; _plAutoUltimo=Date.now(); clearTimeout(_plAutoTimer);
+  const mossi=[];
+  try{
+    for(let k=0;k<40&&_aggiornamentoInCorso;k++) await new Promise(f=>setTimeout(f,500));   // prima finisce la rilettura generale
+    if(!(await _sessioneValida()) || !(await _plCarica()).chiave) return;
+    for(const c of coda().sort((a,b)=>a.ts<b.ts?1:-1).slice(0,10)){
+      const modale=document.getElementById('modal-root').innerHTML, mia=modale&&_pl&&document.getElementById('pl-cerca');
+      if(form() || (modale&&!mia) || (mia&&_pl.occupato)) break;      // sta facendo altro: si riprova al prossimo ritorno
+      try{
+        if(mia&&_pl.id===c.id){                                      // finestra aperta su questo ordine: mostro lì l'esito
+          const n=(((DB.get('ordini')||[]).find(x=>x.id===c.id)||{}).spedizioni||[]).findIndex(g=>g.ref===c.ref);
+          if(n>=0 && document.getElementById('pl-agg-'+n)){ await spedAggiorna(n); continue; }
+        }
+        const v=await _plVerifica(c.id,c.ref); if(v.mosso) mossi.push(v);
+      }catch(e){ console.warn('Controllo Packlink:', e.message); }
+    }
+  }catch(e){ console.warn('Controllo Packlink:', e.message); }
+  finally{ _plAutoInCorso=false; }
+  if(mossi.length===1) _toastUndoStato(mossi[0].o, mossi[0].daStato, 'Consegnato', 'Spedizione pagata su Packlink'+(mossi[0].saldo>0?' · ⚠ restano '+fmt(mossi[0].saldo)+' € da incassare':''), 20000);
+  else if(mossi.length) _plToastMolti(mossi);
+  if(!ripasso && coda().length) _plAutoTimer=setTimeout(()=>_plAutoControlla(true),40000);
+}
+function _plToastMolti(v){
+  const x=document.getElementById('undo-stato-toast'); if(x) x.remove();
+  const t=document.createElement('div'); t.id='undo-stato-toast';
+  t.style.cssText='position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99995;background:var(--ink);color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.35);width:max-content;max-width:92vw;cursor:pointer';
+  t.title='Clicca per chiudere'; t.onclick=()=>t.remove();
+  t.innerHTML='<b>Spedizioni pagate → Consegnato</b><br>'+v.map(m=>'Ordine '+_esc(String(m.o.num||''))+' (era '+_esc(m.daStato)+')'+(m.saldo>0?' · ⚠ saldo '+fmt(m.saldo)+' €':'')).join('<br>')+'<br><span style="font-size:12px;opacity:.85">Per annullare: 🕓 Ultime azioni</span>';
+  document.body.appendChild(t); setTimeout(()=>t.remove(),20000);
+}
+window.addEventListener('focus',()=>setTimeout(_plAutoControlla,800));
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(_plAutoControlla,800); });
+
 async function spedAggiorna(i){
   const pl=_pl, o=(DB.get('ordini')||[]).find(x=>x.id===pl.id), g=o&&(o.spedizioni||[])[i]; if(!g) return;
-  const el=document.getElementById('pl-agg-'+i); el.style.color=''; el.textContent='Controllo su Packlink…';
+  const el=document.getElementById('pl-agg-'+i); if(!el || el.dataset.occupato) return;
+  el.dataset.occupato='1'; el.style.color=''; el.textContent='Controllo su Packlink…';
   try{
-    const r=await _plChiama('GET','shipments/'+encodeURIComponent(g.ref)), st=String((r&&r.state)||'');
-    const t=(Array.isArray(r&&r.trackings)?r.trackings:[]).filter(x=>typeof x==='string'&&x).join(', ');
-    const daPagare=/^(AWAITING_COMPLETION|READY_TO_PURCHASE)$/.test(st);
+    const {r,st,t,daPagare,mosso,daStato,o:o2,saldo:saldoAperto}=await _plVerifica(pl.id,g.ref);
     let et=[]; if(st && !daPagare && st!=='CANCELED'){ try{ et=await _plChiama('GET','shipments/'+encodeURIComponent(g.ref)+'/labels'); }catch(e){} }
     const sicuro=u=>typeof u==='string'&&/^https?:\/\//i.test(u); et=(Array.isArray(et)?et:[]).filter(sicuro);
-    const stato=!st?g.stato:(st==='CANCELED'?'annullata':(daPagare?'bozza':'attiva'));
-    // v3.79: la prima volta che la spedizione risulta pagata l'ordine passa a Consegnato (scelta di Andrea, 18/12/2026).
-    // Una volta sola per spedizione: se poi lo rimetti a mano in un altro stato, i controlli successivi non lo spostano più.
-    const sposta=stato==='attiva' && !g.consegnatoAuto; let daStato=null;
-    if((t&&t!==g.tracking)||stato!==g.stato||sposta) await _plScrivi(pl.id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===g.ref); if(!y) return; if(t) y.tracking=t; y.stato=stato;
-        if(sposta){ y.consegnatoAuto=true; daStato=null;
-          if(x.stato!=='Consegnato'){ daStato=x.stato; x.stato='Consegnato'; if(!x.dataConsegnato) x.dataConsegnato=new Date().toISOString().slice(0,10); _ordLog(x,'Stato → Consegnato'+(daStato?' (da '+daStato+')':'')+': spedizione pagata su Packlink'); } } },
-      x=>(x.spedizioni||[]).some(z=>z.ref===g.ref&&z.stato===stato&&(!t||z.tracking===t)&&(!sposta||z.consegnatoAuto)));
-    const o2=(DB.get('ordini')||[]).find(x=>x.id===pl.id), mosso=!!(daStato && o2 && o2.stato==='Consegnato');
-    if(mosso){ if(typeof renderProduzione==='function') renderProduzione(); if(typeof renderPianificazione==='function') renderPianificazione(); _toastUndoStato(o2, daStato, 'Consegnato'); }
+    if(mosso) _toastUndoStato(o2, daStato, 'Consegnato');
+    if(_pl!==pl) return;
+    const lk=document.getElementById('pl-link-'+i); if(lk && st && !daPagare){ lk.href=PL_WEB; lk.textContent='Apri Packlink'; }
     const e2=document.getElementById('pl-agg-'+i); if(!e2) return;
-    const saldoAperto=mosso?calcolaSaldo(o2):0;
     e2.innerHTML=`<b>${_esc(PL_STATI[st]||st||'Stato sconosciuto')}</b>${t?' · Tracking '+_esc(t):''}<br>
       ${mosso?`<div style="color:var(--green);margin-top:4px">✓ Ordine spostato in <b>Consegnato</b> (era ${_esc(daStato)}).</div>`:''}${saldoAperto>0?`<div style="color:var(--red);margin-top:2px">⚠ Resta un saldo da incassare di <b>${fmt(saldoAperto)} €</b>.</div>`:''}
       ${et.map((u,n)=>`<a class="btn btn-sm" href="${_esc(u)}" target="_blank" rel="noopener" style="margin:6px 6px 0 0">🖨 Etichetta${et.length>1?' '+(n+1):''}</a>`).join('')}${t&&sicuro(r&&r.tracking_url)?`<a class="btn btn-sm" href="${_esc(r.tracking_url)}" target="_blank" rel="noopener" style="margin-top:6px">Segui il pacco</a>`:''}`;
-  }catch(e){ const x=document.getElementById('pl-agg-'+i); if(x){ x.style.color='var(--red)'; x.textContent=e.message; } }
+  }catch(e){ const x=document.getElementById('pl-agg-'+i); if(x&&_pl===pl){ x.style.color='var(--red)'; x.textContent=e.message; } }
+  finally{ delete el.dataset.occupato; }
 }
 
 // ─── EXPORT / IMPORT ─────────────────────────────────────────────────────────
@@ -13788,6 +13861,7 @@ async function avviaApp() {
   try { const { count } = await sb.from('lead_marketing').select('*', { count:'exact', head:true }).is('contattato_at', null); window.__leadDaContattare = count || 0; } catch(e){ window.__leadDaContattare = 0; }
   try { await caricaPreventivi(); } catch(e){}   // preventivi in cache: il badge conta anche gli accettati
   aggiornaBadgeLead();             // badge col numero di lead ancora da contattare
+  _plAutoControlla();              // v3.81: spedizioni pagate su Packlink mentre il gestionale era chiuso
 }
 
 async function eseguiLogin() {
