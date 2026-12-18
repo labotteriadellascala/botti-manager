@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione pagata su Packlink: l'ordine passa da solo a Consegnato">v3.79 — 18/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione: il giorno del ritiro parte dal primo disponibile">v3.80 — 18/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.79';
+window.APP_VERSION = '3.80';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12523,7 +12523,7 @@ function _plServizi(){
   el.innerHTML=`<div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Ritiro presso: ${_esc([da.company||[da.name,da.surname].filter(Boolean).join(' '),da.address,da.postal_code,da.city].filter(Boolean).join(', '))}</div>
     ${_pl.servizi.map((x,i)=>`<label style="display:flex;gap:10px;align-items:center;border:1px solid ${i===_pl.scelto?'var(--accent)':'var(--border2)'};border-radius:var(--radius);padding:9px 10px;margin-bottom:6px;cursor:pointer;font-size:13px">
       <input type="radio" name="pl-serv" style="width:auto" ${i===_pl.scelto?'checked':''} onchange="_pl.scelto=${i};_plServizi()"><span style="flex:1;min-width:0"><b>${_esc(x.carrier_name)}</b> ${_esc(x.name)}${x.transit_time?`<br><span style="font-size:11px;color:var(--ink3)">${_esc(String(x.transit_time).replace(/DAYS?/i,'giorni').replace(/HOURS?/i,'ore'))}</span>`:''}</span><b style="white-space:nowrap">${euro(x.price.total_price)} €</b></label>`).join('')}
-    ${s?`<label style="display:block;font-size:11px;color:var(--ink3);margin:8px 0">Giorno del ritiro<select id="pl-giorno" style="width:100%"><option value="">Scegli il giorno…</option>${_plGiorni(s).map(g=>`<option value="${g.g}">${new Date(g.g.replace(/\//g,'-')+'T12:00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}${g.ore?' · '+g.ore:''}</option>`).join('')}</select></label>
+    ${s?`<label style="display:block;font-size:11px;color:var(--ink3);margin:8px 0">Giorno del ritiro<select id="pl-giorno" onchange="_pl.giorno=this.value" style="width:100%">${_plGiorni(s).map(g=>`<option value="${g.g}" ${g.g===_pl.giorno?'selected':''}>${new Date(g.g.replace(/\//g,'-')+'T12:00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}${g.ore?' · '+g.ore:''}</option>`).join('')}</select></label>
     ${_pl.avviso&&_pl.paesi.length?`<div style="font-size:12px;margin-bottom:6px">Paesi con questo CAP, tocca quello giusto:<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${_pl.paesi.map((p,i)=>`<button type="button" class="btn btn-sm" onclick="_plUsaPaese(${i})">${_esc(p)}</button>`).join('')}</div></div>`:''}
     ${_pl.avviso?`<label style="display:flex;gap:8px;align-items:flex-start;background:#fdf6e3;border:1px solid var(--amber);border-radius:var(--radius);padding:10px;font-size:13px;margin-bottom:8px"><input type="checkbox" id="pl-ok" style="width:auto;margin-top:2px"><span>⚠ ${_esc(_pl.avviso)}<br><b>Ho controllato: l’indirizzo è giusto.</b></span></label>`:''}
     <button class="btn btn-primary" id="pl-crea" onclick="spedCrea()" style="width:100%;justify-content:center">Crea bozza su Packlink (non paga)</button><div id="pl-crea-esito" style="font-size:13px;margin-top:8px"></div>`:''}`;
