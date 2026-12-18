@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Piano produzione: 🧮 Somma le card scelte (fatturato totale o saldo rimanente)">v3.78 — 17/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizione pagata su Packlink: l'ordine passa da solo a Consegnato">v3.79 — 18/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.78';
+window.APP_VERSION = '3.79';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12583,9 +12583,19 @@ async function spedAggiorna(i){
     let et=[]; if(st && !daPagare && st!=='CANCELED'){ try{ et=await _plChiama('GET','shipments/'+encodeURIComponent(g.ref)+'/labels'); }catch(e){} }
     const sicuro=u=>typeof u==='string'&&/^https?:\/\//i.test(u); et=(Array.isArray(et)?et:[]).filter(sicuro);
     const stato=!st?g.stato:(st==='CANCELED'?'annullata':(daPagare?'bozza':'attiva'));
-    if((t&&t!==g.tracking)||stato!==g.stato) await _plScrivi(pl.id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===g.ref); if(y){ if(t) y.tracking=t; y.stato=stato; } }, x=>(x.spedizioni||[]).some(z=>z.ref===g.ref&&z.stato===stato&&(!t||z.tracking===t)));
+    // v3.79: la prima volta che la spedizione risulta pagata l'ordine passa a Consegnato (scelta di Andrea, 18/12/2026).
+    // Una volta sola per spedizione: se poi lo rimetti a mano in un altro stato, i controlli successivi non lo spostano più.
+    const sposta=stato==='attiva' && !g.consegnatoAuto; let daStato=null;
+    if((t&&t!==g.tracking)||stato!==g.stato||sposta) await _plScrivi(pl.id, x=>{ const y=(x.spedizioni||[]).find(z=>z.ref===g.ref); if(!y) return; if(t) y.tracking=t; y.stato=stato;
+        if(sposta){ y.consegnatoAuto=true; daStato=null;
+          if(x.stato!=='Consegnato'){ daStato=x.stato; x.stato='Consegnato'; if(!x.dataConsegnato) x.dataConsegnato=new Date().toISOString().slice(0,10); _ordLog(x,'Stato → Consegnato'+(daStato?' (da '+daStato+')':'')+': spedizione pagata su Packlink'); } } },
+      x=>(x.spedizioni||[]).some(z=>z.ref===g.ref&&z.stato===stato&&(!t||z.tracking===t)&&(!sposta||z.consegnatoAuto)));
+    const o2=(DB.get('ordini')||[]).find(x=>x.id===pl.id), mosso=!!(daStato && o2 && o2.stato==='Consegnato');
+    if(mosso){ if(typeof renderProduzione==='function') renderProduzione(); if(typeof renderPianificazione==='function') renderPianificazione(); _toastUndoStato(o2, daStato, 'Consegnato'); }
     const e2=document.getElementById('pl-agg-'+i); if(!e2) return;
+    const saldoAperto=mosso?calcolaSaldo(o2):0;
     e2.innerHTML=`<b>${_esc(PL_STATI[st]||st||'Stato sconosciuto')}</b>${t?' · Tracking '+_esc(t):''}<br>
+      ${mosso?`<div style="color:var(--green);margin-top:4px">✓ Ordine spostato in <b>Consegnato</b> (era ${_esc(daStato)}).</div>`:''}${saldoAperto>0?`<div style="color:var(--red);margin-top:2px">⚠ Resta un saldo da incassare di <b>${fmt(saldoAperto)} €</b>.</div>`:''}
       ${et.map((u,n)=>`<a class="btn btn-sm" href="${_esc(u)}" target="_blank" rel="noopener" style="margin:6px 6px 0 0">🖨 Etichetta${et.length>1?' '+(n+1):''}</a>`).join('')}${t&&sicuro(r&&r.tracking_url)?`<a class="btn btn-sm" href="${_esc(r.tracking_url)}" target="_blank" rel="noopener" style="margin-top:6px">Segui il pacco</a>`:''}`;
   }catch(e){ const x=document.getElementById('pl-agg-'+i); if(x){ x.style.color='var(--red)'; x.textContent=e.message; } }
 }
