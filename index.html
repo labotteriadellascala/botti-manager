@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizioni: il pagamento su Packlink viene controllato da solo">v3.81 — 18/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizioni: si può rifare una spedizione già preparata per lo stesso ordine">v3.82 — 21/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.81';
+window.APP_VERSION = '3.82';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -12419,12 +12419,23 @@ async function _plImpara(colli){
   }catch(e){ return 'La bozza è stata creata, ma non ho potuto salvare le misure per le prossime volte: '+e.message; }
 }
 
+// v3.82: toglie le righe che ripetono una spedizione già segnata (stesso codice Packlink): resta la prima.
+async function _plTogliDoppie(id){
+  const doppie=o=>((o&&o.spedizioni)||[]).some((g,i,a)=>a.findIndex(z=>z.ref===g.ref)!==i), ora=()=>(DB.get('ordini')||[]).find(x=>x.id===id);
+  if(!doppie(ora())) return;
+  try{
+    await _plRinfresca(id); if(!doppie(ora())) return;
+    await _plScrivi(id, o=>{ o.spedizioni=o.spedizioni.filter((g,i,a)=>a.findIndex(z=>z.ref===g.ref)===i); _ordLog(o,'Tolta una riga doppia dalle spedizioni: su Packlink non era stata creata'); }, o=>!doppie(o));
+  }catch(e){ console.warn('Righe doppie:', e.message); }
+}
+
 // ── Finestra spedizione dall'ordine ──
 async function spedApri(id){
-  const o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o) return;
+  let o=(DB.get('ordini')||[]).find(x=>x.id===id); if(!o) return;
   const tit='📦 Spedizione — '+_esc(o.num), chiudi=[{label:'Chiudi',action:'closeModal()'}];
   showModal(tit,'<div style="font-size:13px;color:var(--ink2)">Carico…</div>',chiudi);
   let c; try{ c=await _plCarica(true); }catch(e){ return showModal(tit,`<div style="color:var(--red);font-size:13px">${_esc(e.message)}</div>`,chiudi); }
+  await _plTogliDoppie(id); o=(DB.get('ordini')||[]).find(x=>x.id===id)||o;
   const s=o.indirizzoSpedizione||{}, pz=String(o.cliente||'').trim().split(/\s+/);
   const tutte=(o.righe&&o.righe.length)?o.righe:[{prodotto:o.prodotto,prodottoNome:o.prodottoNome,fuoriStandard:o.fuoriStandard}];
   const senzaV=tutte.filter(r=>r.prodotto!=='VOUCHER FIERA'), righe=senzaV.length?senzaV:tutte;   // il voucher non è un pacco
@@ -12542,18 +12553,23 @@ async function spedCrea(){
   const g=_plGiorni(s).find(x=>x.g===document.getElementById('pl-giorno').value); if(!g) return ko('Scegli il giorno del ritiro.');
   if(pl.avviso && !document.getElementById('pl-ok').checked) return ko('Controlla l’indirizzo e spunta la conferma, oppure correggilo qui sopra.');
   const gia=(((DB.get('ordini')||[]).find(x=>x.id===pl.id)||{}).spedizioni||[]).filter(x=>x.stato!=='annullata');
-  if(gia.length && !confirm('Per questo ordine c’è già una spedizione preparata il '+fmtDate(gia[gia.length-1].ts)+'.\n\nCrearne un’altra?')) return;
+  const pagata=gia.some(x=>x.stato==='attiva');
+  if(gia.length && !confirm('Per questo ordine c’è già una spedizione '+(pagata?'PAGATA, ':'')+'preparata il '+fmtDate((gia.find(x=>x.stato==='attiva')||gia[gia.length-1]).ts)+'.\n\n'+(pagata?'La nuova si paga a parte. Se quella vecchia non serve più, annullala tu su Packlink.\n\n':'')+'Crearne un’altra?')) return;
   pl.occupato=true; const b=document.getElementById('pl-crea'); b.disabled=true; es.style.color='var(--ink2)'; es.textContent='Creo la bozza…';
   const d=pl.d, da=pl.mittente, pacchi=_plPacchi();
+  // v3.82: con lo stesso numero d'ordine Packlink non crea una bozza nuova, restituisce la spedizione vecchia. Dalla seconda in poi: 375-2, 375-3…
+  const spedizioni=()=>((DB.get('ordini')||[]).find(x=>x.id===pl.id)||{}).spedizioni||[];
+  const volta=new Set(spedizioni().map(x=>x.ref)).size+1, numPl=String(pl.num)+(volta>1?'-'+volta:'');
   const bozza={ platform:'PRO', platform_country:'IT', source:'PRO', service:s.name, carrier:s.carrier_name, service_id:s.id, collection_date:g.g, collection_time:g.ore,
     content:d.contenuto.replace(/[^\p{L}\p{N} ,.\-]/gu,'').slice(0,60), contentvalue:Math.round(_plNum(d.valore)*100)/100, contentValue_currency:'EUR', content_second_hand:false,
-    shipment_custom_reference:'Ordine '+pl.num, priority:false, has_customs:false, packages:pacchi,
+    shipment_custom_reference:'Ordine '+numPl, priority:false, has_customs:false, packages:pacchi,
     from:{ name:da.name, surname:da.surname, company:da.company||'', street1:da.address, street2:'', zip_code:da.postal_code, city:da.city, country:da.country, phone:da.phone, email:da.email },
     to:{ name:d.nome.trim(), surname:d.cognome.trim(), company:'', street1:d.via.trim(), street2:'', zip_code:d.cap.trim(), city:d.citta.trim(), country:'IT', phone:_plTel(d.tel), email:d.email.trim() },
-    additional_data:{ selectedWarehouseId:da.id, order_id:String(pl.num), shipping_service_name:s.name } };
+    additional_data:{ selectedWarehouseId:da.id, order_id:numPl, shipping_service_name:s.name } };
   try{
     const r=await _plChiama('POST','shipments',bozza), ref=r&&r.reference;
     if(!ref) throw new Error('Packlink non ha restituito il numero della bozza. Prima di riprovare controlla su Packlink se è stata creata.');
+    if(spedizioni().some(x=>x.ref===ref)) throw new Error('Packlink non ha creato una bozza nuova: ha restituito quella che c’è già ('+ref+'). Per rifarla usa «Duplica la spedizione» su Packlink.');
     const sp={ ref, corriere:s.carrier_name, servizio:s.name, prezzo:s.price.total_price, ritiro:g.g.replace(/\//g,'-'), colli:pacchi, ts:new Date().toISOString(), chi:window.__UTENTE_EMAIL__||null, stato:'bozza' };
     const ok=await _plScrivi(pl.id, o=>{ o.spedizioni=(o.spedizioni||[]).concat(sp); _ordLog(o,'Bozza spedizione Packlink: '+s.carrier_name+' '+s.name+', ritiro '+fmtDate(sp.ritiro)); }, o=>(o.spedizioni||[]).some(x=>x.ref===ref));
     const imparato=await _plImpara(pl.colli); pl.colli.forEach(c=>c.cod='');
