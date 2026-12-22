@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Spedizioni: si può rifare una spedizione già preparata per lo stesso ordine">v3.82 — 21/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: import senza righe già presenti, Packlink (AUCTANE) in Spedizione con IVA 0%">v3.83 — 22/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.82';
+window.APP_VERSION = '3.83';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -15441,7 +15441,7 @@ window.finParse = function(){
     </div>
     <div style="margin-top:8px"><label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="fi-head" ${IMP_HEADER?'checked':''} onchange="finPreview()" style="width:auto"> la prima riga è intestazione</label></div>
     <div style="margin-top:6px"><label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="fi-carta" ${IMP_CARTA?'checked':''} onchange="finPreview()" style="width:auto"> 💳 estratto conto <b>CARTA DI CREDITO</b>: competenza = data operazione, addebito in conto (cassa) = 1° del mese successivo${IMP_CARTA?' <span style="color:var(--green)">— riconosciuto in automatico</span>':''}</label></div>
-    <div style="font-size:12px;color:var(--ink3);margin-top:6px">Le <b>entrate</b> senza categoria/aliquota nel file arrivano già con mastrino «INCASSATO» e IVA 22% (modificabili riga per riga).</div>`;
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px">Le <b>entrate</b> senza categoria/aliquota nel file arrivano già con mastrino «INCASSATO» e IVA 22%; le righe Packlink (causale con «AUCTANE SL») con «${esc(((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione')}» e IVA 0%. Le righe già presenti nel Registro non vengono importate. Tutto resta modificabile riga per riga.</div>`;
   finPreview();
 };
 function impDataRows(){ const head=document.getElementById('fi-head'); const h=head?head.checked:IMP_HEADER; return h?IMP_ROWS.slice(1):IMP_ROWS; }
@@ -15457,6 +15457,8 @@ function impMapped(){
   // v3.50: default per le ENTRATE importate = mastrino 'INCASSATO' + IVA 22%
   // (solo dove il file non porta già categoria/aliquota; il nome esatto viene dai mastrini)
   const catIncassato = ((MASTRINI||[]).find(m=>String(m.nome||'').trim().toLowerCase()==='incassato')||{}).nome || 'INCASSATO';
+  // v3.83: righe Packlink (causale con «AUCTANE SL») = mastrino Spedizione + IVA 0%
+  const catSpedizione = ((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione';
   const cartaEl=document.getElementById('fi-carta'); const carta=cartaEl?cartaEl.checked:false;
   const out=[];
   impDataRows().forEach(r=>{
@@ -15470,6 +15472,10 @@ function impMapped(){
     } else { const n=pn(r[cA]); if(!isFinite(n)) return; lordo=Math.abs(n); if(!tipo)tipo=(n<0?'Uscita':'Entrata'); }
     let aliquota=defAliq; if(cAliq>=0){ const a=parseAliq(r[cAliq]); if(isFinite(a)) aliquota=a; }
     let categoria = cCat>=0?normCat(r[cCat]):'';
+    if(/auctane\s+sl/i.test(r.join(' '))){   // v3.83: Packlink → Spedizione, IVA 0%
+      if(!categoria) categoria = catSpedizione;
+      if(aliquota==null) aliquota = 0;
+    }
     if(tipo==='Entrata'){            // v3.50: default entrate — INCASSATO + 22%
       if(!categoria) categoria = catIncassato;
       if(aliquota==null) aliquota = 0.22;
@@ -15493,21 +15499,30 @@ window.finPreview = function(){
   const head=rows.slice(0,6).map(r=>`<tr><td class="text-mono">${fmtDate(r.data)}</td><td class="${r.tipo==='Entrata'?'fin-in':''}">${r.tipo}</td><td>${esc(r.categoria)||'<span style="color:var(--ink3)">—</span>'}</td><td class="text-mono" style="text-align:right">${eurF(r.lordo)}</td><td class="text-mono">${r.aliquota==null?'<span style="color:var(--ink3)">da impostare</span>':Math.round(r.aliquota*100)+'%'}</td><td style="color:var(--ink3);font-size:12px">${esc(r.descrizione)}</td></tr>`).join('');
   box.innerHTML=`${rows[0]&&rows[0].carta?`<div style="font-size:12px;background:#E0F2F1;border:1px solid var(--green);border-radius:var(--radius);padding:6px 10px;margin-bottom:6px">💳 Import CARTA DI CREDITO: competenza alla data operazione, cassa (addebito) al <b>1° del mese successivo</b>. Righe evidenziate in verde acqua nel registro.</div>`:''}<div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Anteprima — ${rows.length} righe pronte (prime ${Math.min(6,rows.length)}):</div>
     <div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th style="text-align:right">Importo</th><th>IVA%</th><th>Descrizione</th></tr></thead><tbody>${head}</tbody></table></div></div>`;
-  go.style.display=''; go.innerHTML=`<button class="btn btn-primary btn-sm" onclick="finDoImport()">Importa ${rows.length} righe</button>`;
+  // v3.83: le righe già presenti nel Registro (stessa data, importo e causale) non vengono importate
+  const gia = new Set(load().map(_finDupKey));
+  const nGia = rows.filter(r=>gia.has(_finDupKey(r))).length, nNuove = rows.length-nGia;
+  if(nGia) box.insertAdjacentHTML('beforeend',`<div style="font-size:12px;color:var(--ink2);margin-top:6px">${nGia} ${nGia===1?'riga è già':'righe sono già'} nel Registro (stessa data, importo e causale): ${nGia===1?'verrà saltata':'verranno saltate'}.</div>`);
+  if(!nNuove){ go.style.display=''; go.innerHTML='<div style="font-size:12px;color:var(--ink2)">Niente da importare: tutte le righe sono già nel Registro.</div>'; return; }
+  go.style.display=''; go.innerHTML=`<button class="btn btn-primary btn-sm" onclick="finDoImport()">Importa ${nNuove} righe</button>`;
 };
 window.finDoImport = function(){
   const rows=impMapped(); if(!rows.length) return;
   const arr=load();
   const existing = new Set(arr.map(_finDupKey));   // controlla i duplicati su Entrate E Uscite (prima solo Uscite)
   const batch = new Set();
-  let added=0, dup=0;
+  let added=0, dup=0, saltate=0;
   rows.forEach(r=>{
     const m={id:'m'+Date.now()+Math.random().toString(36).slice(2,7),data:r.data,tipo:r.tipo,
       categoria:r.categoria||'',descrizione:r.descrizione||'',evento:r.evento||'',lordo:r.lordo,
       aliquota:r.aliquota,pagato:r.pagato||'SI',dataSaldo:r.dataSaldo||r.data,note:r.note||'', daVerif:true};
     if(r.carta) m.carta=true;   // 💳 riga da estratto conto carta di credito
     const k=_finDupKey(m);
-    if(existing.has(k)||batch.has(k)){ m.dupSosp=true; dup++; }
+    // v3.83: già nel Registro → non si importa proprio (prima veniva aggiunta in BLU).
+    // Due righe identiche nello STESSO file restano invece in BLU: possono essere vere
+    // (es. due commissioni uguali lo stesso giorno) e la scelta resta ad Andrea.
+    if(existing.has(k)){ saltate++; return; }
+    if(batch.has(k)){ m.dupSosp=true; dup++; }
     batch.add(k);
     arr.push(m); added++;
   });
@@ -15519,7 +15534,7 @@ window.finDoImport = function(){
   renderTable(); renderResoconto();
   const saldoN = impDataRows().filter(isSaldoRow).length;
   const nCarta = rows.filter(r=>r.carta).length;
-  alert('Importate '+added+' righe (in giallo, da verificare)'+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
+  alert('Importate '+added+' righe (in giallo, da verificare)'+(saltate?(' · '+saltate+' già presenti nel Registro: non importate'):'')+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
 };
 // ─── ABBINA AMAZON (v3.66) ────────────────────────────────────────────────────
 // Dopo aver importato l'estratto conto, Andrea carica il report ordini di Amazon Business:
