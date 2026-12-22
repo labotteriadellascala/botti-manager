@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: import senza righe già presenti, Packlink (AUCTANE) in Spedizione con IVA 0%">v3.83 — 22/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: regole d’importazione gestite da te (⚙ Regole nel pannello Importa)">v3.84 — 22/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.83';
+window.APP_VERSION = '3.84';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -14596,6 +14596,21 @@ const MESI = ["Gennaio","Febbraio","Marzo","Aprile","Maggio","Giugno","Luglio","
 
 let EDIT_ID = null, BUILT = false, TAB = 'mov';
 let DATA = [], FIN_PIN = '', FIN_UNLOCKED = false, FIN_LOADED = false, _saveT = null, PENDING = 'finanze';
+// v3.84: regole d'importazione gestite da Andrea (impostazioni 'fin_regole').
+// Ogni regola: { id, testo (cercato nella riga dell'estratto conto, maiuscole indifferenti),
+// tipo ('' = tutti | 'Entrata' | 'Uscita'), categoria (mastrino), aliquota }.
+// REGOLE_ERR = lettura fallita: in quel caso NON si salva, per non sovrascrivere le regole vere.
+let REGOLE = null, REGOLE_ERR = false;
+function regoleDefault(){
+  const sped = ((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione';
+  return [{ id:'r_auctane', testo:'AUCTANE SL', tipo:'', categoria:sped, aliquota:0 }];   // Packlink (era fissa nella v3.83)
+}
+function finRegole(){ return Array.isArray(REGOLE) ? REGOLE : regoleDefault(); }
+async function salvaRegole(){
+  if(REGOLE_ERR){ alert('Le regole non sono state lette dal cloud: ricarica la pagina prima di modificarle, altrimenti rischi di cancellare quelle salvate.'); return false; }
+  try{ const {error}=await sb.from('impostazioni').upsert({ id:'fin_regole', valore: REGOLE }); if(error){ alert('Regole non salvate: '+error.message); return false; } return true; }
+  catch(e){ alert('Regole non salvate: controlla la connessione.'); return false; }
+}
 const load = ()=>DATA;
 const save = a=>{ DATA = a; salvaFinanze(); };
 function pinHash(s){ let h=5381; for(let i=0;i<s.length;i++){ h=((h<<5)+h)+s.charCodeAt(i); } return 'h'+((h>>>0).toString(16)); }
@@ -14612,14 +14627,16 @@ async function salvaMastrini(){
 }
 async function caricaFinanzeDaCloud(){
   try{
-    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini']);
+    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini','fin_regole']);
     if(error) console.error('Finanze load:', error.message);
+    REGOLE_ERR = !!error || !Array.isArray(data);
+    { const rr=(data||[]).find(r=>r.id==='fin_regole'); REGOLE = rr && Array.isArray(rr.valore) ? rr.valore : null; }   // null = mai salvate → regole di partenza (solo in memoria)
     let found=false, mastFound=false;
     (data||[]).forEach(r=>{ if(r.id==='fin_movimenti'){ DATA = Array.isArray(r.valore)?r.valore:[]; found=true; } if(r.id==='fin_pin'){ FIN_PIN = r.valore||''; } if(r.id==='fin_mastrini'){ MASTRINI = Array.isArray(r.valore)?r.valore:[]; mastFound=true; } });
     if(!mastFound || !MASTRINI.length){ MASTRINI = Object.keys(DEFAULT_NATURA).map(k=>({nome:k,natura:DEFAULT_NATURA[k]})); await salvaMastrini(); }
     if(migraNatureMastrini()>0) await salvaMastrini();   // riclassificazione nature v3.30 (una tantum)
     if(!found){ let old=[]; try{ old=JSON.parse(localStorage.getItem('fin_movimenti')||'[]'); }catch(e){} DATA = old||[]; if(DATA.length) await salvaFinanze(); }   /* migrazione una-tantum dal vecchio browser */
-  }catch(e){ console.error('Finanze load fail:', e); }
+  }catch(e){ console.error('Finanze load fail:', e); REGOLE_ERR = true; }
   finally{ FIN_LOADED = true; }
   if(FIN_UNLOCKED){ const p=document.getElementById('page-finanze'); if(p&&p.classList.contains('active')){ try{renderTable();renderResoconto();}catch(e){} } }
 }
@@ -14696,8 +14713,10 @@ function skeleton(){
        <textarea id="fi-text" rows="5" placeholder="Es.&#10;19/05/2026;-250,00;Bonifico fornitore X&#10;19/05/2026;400,00;Saldo Erika Rugge" style="width:100%;font-family:var(--mono);font-size:12px;padding:8px;border:1px solid var(--border2);border-radius:var(--radius)"></textarea>
        <div style="margin-top:10px;display:flex;gap:8px">
          <button class="btn btn-sm" onclick="finParse()">Analizza</button>
+         <button class="btn btn-sm" onclick="finToggleRegole()" title="Regole automatiche: un testo nella causale → categoria e IVA">⚙ Regole</button>
          <button class="btn btn-ghost btn-sm" onclick="finToggleImport(false)">Chiudi</button>
        </div>
+       <div id="fi-regole" style="display:none;margin-top:14px"></div>
        <div id="fi-map" style="display:none;margin-top:14px"></div>
        <div id="fi-preview" style="margin-top:12px"></div>
        <div id="fi-go" style="display:none;margin-top:12px"></div>
@@ -15441,7 +15460,7 @@ window.finParse = function(){
     </div>
     <div style="margin-top:8px"><label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="fi-head" ${IMP_HEADER?'checked':''} onchange="finPreview()" style="width:auto"> la prima riga è intestazione</label></div>
     <div style="margin-top:6px"><label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="fi-carta" ${IMP_CARTA?'checked':''} onchange="finPreview()" style="width:auto"> 💳 estratto conto <b>CARTA DI CREDITO</b>: competenza = data operazione, addebito in conto (cassa) = 1° del mese successivo${IMP_CARTA?' <span style="color:var(--green)">— riconosciuto in automatico</span>':''}</label></div>
-    <div style="font-size:12px;color:var(--ink3);margin-top:6px">Le <b>entrate</b> senza categoria/aliquota nel file arrivano già con mastrino «INCASSATO» e IVA 22%; le righe Packlink (causale con «AUCTANE SL») con «${esc(((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione')}» e IVA 0%. Le righe già presenti nel Registro non vengono importate. Tutto resta modificabile riga per riga.</div>`;
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px">Le <b>entrate</b> senza categoria/aliquota nel file arrivano già con mastrino «INCASSATO» e IVA 22%. Le righe che contengono il testo di una <b>⚙ Regola</b> prendono la sua categoria e la sua IVA. Le righe già presenti nel Registro non vengono importate. Tutto resta modificabile riga per riga.</div>`;
   finPreview();
 };
 function impDataRows(){ const head=document.getElementById('fi-head'); const h=head?head.checked:IMP_HEADER; return h?IMP_ROWS.slice(1):IMP_ROWS; }
@@ -15457,8 +15476,6 @@ function impMapped(){
   // v3.50: default per le ENTRATE importate = mastrino 'INCASSATO' + IVA 22%
   // (solo dove il file non porta già categoria/aliquota; il nome esatto viene dai mastrini)
   const catIncassato = ((MASTRINI||[]).find(m=>String(m.nome||'').trim().toLowerCase()==='incassato')||{}).nome || 'INCASSATO';
-  // v3.83: righe Packlink (causale con «AUCTANE SL») = mastrino Spedizione + IVA 0%
-  const catSpedizione = ((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione';
   const cartaEl=document.getElementById('fi-carta'); const carta=cartaEl?cartaEl.checked:false;
   const out=[];
   impDataRows().forEach(r=>{
@@ -15472,9 +15489,12 @@ function impMapped(){
     } else { const n=pn(r[cA]); if(!isFinite(n)) return; lordo=Math.abs(n); if(!tipo)tipo=(n<0?'Uscita':'Entrata'); }
     let aliquota=defAliq; if(cAliq>=0){ const a=parseAliq(r[cAliq]); if(isFinite(a)) aliquota=a; }
     let categoria = cCat>=0?normCat(r[cCat]):'';
-    if(/auctane\s+sl/i.test(r.join(' '))){   // v3.83: Packlink → Spedizione, IVA 0%
-      if(!categoria) categoria = catSpedizione;
-      if(aliquota==null) aliquota = 0;
+    // v3.84: regole di Andrea (⚙ Regole). Valgono solo dove il file non porta già
+    // categoria/aliquota, e vengono prima del default delle entrate (INCASSATO 22%).
+    const regola = finRegolaPer(r.join(' '), tipo);
+    if(regola){
+      if(!categoria) categoria = regola.categoria;
+      if(aliquota==null) aliquota = regola.aliquota;
     }
     if(tipo==='Entrata'){            // v3.50: default entrate — INCASSATO + 22%
       if(!categoria) categoria = catIncassato;
@@ -15488,7 +15508,8 @@ function impMapped(){
       dataSaldo:carta?_finPrimoMeseSucc(data):null,   // carta: cassa al 1° del mese successivo
       carta,
       evento:cEve>=0?(r[cEve]||''):'',
-      note:cNote>=0?(r[cNote]||''):'' });
+      note:cNote>=0?(r[cNote]||''):'',
+      regola: regola ? regola.testo : '' });
   });
   return out;
 }
@@ -15499,6 +15520,10 @@ window.finPreview = function(){
   const head=rows.slice(0,6).map(r=>`<tr><td class="text-mono">${fmtDate(r.data)}</td><td class="${r.tipo==='Entrata'?'fin-in':''}">${r.tipo}</td><td>${esc(r.categoria)||'<span style="color:var(--ink3)">—</span>'}</td><td class="text-mono" style="text-align:right">${eurF(r.lordo)}</td><td class="text-mono">${r.aliquota==null?'<span style="color:var(--ink3)">da impostare</span>':Math.round(r.aliquota*100)+'%'}</td><td style="color:var(--ink3);font-size:12px">${esc(r.descrizione)}</td></tr>`).join('');
   box.innerHTML=`${rows[0]&&rows[0].carta?`<div style="font-size:12px;background:#E0F2F1;border:1px solid var(--green);border-radius:var(--radius);padding:6px 10px;margin-bottom:6px">💳 Import CARTA DI CREDITO: competenza alla data operazione, cassa (addebito) al <b>1° del mese successivo</b>. Righe evidenziate in verde acqua nel registro.</div>`:''}<div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Anteprima — ${rows.length} righe pronte (prime ${Math.min(6,rows.length)}):</div>
     <div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th style="text-align:right">Importo</th><th>IVA%</th><th>Descrizione</th></tr></thead><tbody>${head}</tbody></table></div></div>`;
+  // v3.84: quante righe ha sistemato ogni regola
+  const perReg = {}; rows.forEach(r=>{ if(r.regola) perReg[r.regola]=(perReg[r.regola]||0)+1; });
+  const regTxt = Object.keys(perReg).map(t=>'«'+esc(t)+'» '+perReg[t]).join(' · ');
+  if(regTxt) box.insertAdjacentHTML('beforeend',`<div style="font-size:12px;color:var(--ink2);margin-top:6px">⚙ Regole applicate: ${regTxt}</div>`);
   // v3.83: le righe già presenti nel Registro (stessa data, importo e causale) non vengono importate
   const gia = new Set(load().map(_finDupKey));
   const nGia = rows.filter(r=>gia.has(_finDupKey(r))).length, nNuove = rows.length-nGia;
@@ -15535,6 +15560,102 @@ window.finDoImport = function(){
   const saldoN = impDataRows().filter(isSaldoRow).length;
   const nCarta = rows.filter(r=>r.carta).length;
   alert('Importate '+added+' righe (in giallo, da verificare)'+(saltate?(' · '+saltate+' già presenti nel Registro: non importate'):'')+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
+};
+// ─── REGOLE D'IMPORTAZIONE (v3.84) ───────────────────────────────────────────
+// Andrea si crea da solo le regole: «se la riga dell'estratto conto contiene X → categoria
+// e IVA». Si cercano in tutta la riga (causale + descrizione), maiuscole e spazi indifferenti.
+// Se una riga corrisponde a più regole vale la PRIMA dell'elenco.
+function _regNorm(s){ return String(s==null?'':s).replace(/\s+/g,' ').trim().toLowerCase(); }
+function _regValida(g){ return !!(g && _regNorm(g.testo).length>=3 && g.categoria && typeof g.aliquota==='number' && isFinite(g.aliquota)); }
+function finRegolaPer(testoRiga, tipo){
+  const t=_regNorm(testoRiga);
+  return finRegole().find(g=>_regValida(g) && (!g.tipo || g.tipo===tipo) && t.includes(_regNorm(g.testo))) || null;
+}
+function _regBloccate(){
+  if(!REGOLE_ERR) return false;
+  alert('Le regole non sono state lette dal cloud: ricarica la pagina prima di modificarle, altrimenti rischi di cancellare quelle salvate.');
+  return true;
+}
+function _regDaCambiare(){   // righe gialle (non blu) dove una regola cambierebbe categoria o IVA
+  return load().filter(m=>{
+    if(!m.daVerif || m.dupSosp) return false;
+    const g=finRegolaPer((m.descrizione||'')+' '+(m.note||''), m.tipo);
+    return g && (m.categoria!==g.categoria || m.aliquota!==g.aliquota);
+  });
+}
+window.finToggleRegole = function(show){
+  const b=document.getElementById('fi-regole'); if(!b) return;
+  const apri = (show===undefined) ? b.style.display==='none' : !!show;
+  b.style.display = apri ? '' : 'none';
+  if(apri) renderRegole();
+};
+function renderRegole(){
+  const b=document.getElementById('fi-regole'); if(!b) return;
+  const regs=finRegole(), mov=load();
+  const conta = g => mov.filter(m=>(!g.tipo||m.tipo===g.tipo) && _regNorm((m.descrizione||'')+' '+(m.note||'')).includes(_regNorm(g.testo))).length;
+  const tipoOpt = g => [['','Entrate e uscite'],['Uscita','Solo uscite'],['Entrata','Solo entrate']].map(([v,l])=>`<option value="${v}" ${(g.tipo||'')===v?'selected':''}>${l}</option>`).join('');
+  const righe = regs.map((g,i)=>{
+    const ok=_regValida(g);
+    const nota = ok ? (n=>`Trovata in ${n} ${n===1?"movimento":"movimenti"} già nel Registro`)(conta(g))
+                    : 'Incompleta: servono il testo (almeno 3 caratteri), la categoria e l\'IVA. Finché manca qualcosa non viene usata.';
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
+      <input type="text" class="fc reg-testo" value="${esc(g.testo)}" placeholder="Testo nella causale, es. TELEPASS" style="flex:2 1 190px;min-width:0" onchange="finRegUpd(${i},'testo',this.value)">
+      <select class="fc" style="flex:1 1 120px;min-width:0" onchange="finRegUpd(${i},'tipo',this.value)">${tipoOpt(g)}</select>
+      <select class="fc" style="flex:2 1 170px;min-width:0" onchange="finRegUpd(${i},'categoria',this.value)">${catOptions(g.categoria)}</select>
+      <select class="fc" style="flex:0 1 90px;min-width:0" onchange="finRegUpd(${i},'aliquota',this.value)">${aliqOptions(g.aliquota)}</select>
+      <button class="btn btn-ghost btn-sm" title="Elimina questa regola" onclick="finRegDel(${i})">🗑</button>
+      <div style="flex-basis:100%;font-size:11px;color:${ok?'var(--ink3)':'var(--red)'}">${nota}</div>
+    </div>`;
+  }).join('') || '<div style="font-size:12px;color:var(--ink3);padding:8px 0">Nessuna regola.</div>';
+  const nG=_regDaCambiare().length;
+  b.innerHTML = `<div class="card" style="background:var(--paper2,#faf7f2)">
+    <div style="font-family:var(--serif);font-size:15px;font-weight:600;margin-bottom:4px">⚙ Regole d'importazione</div>
+    <div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Se una riga dell'estratto conto contiene il testo della regola, arriva già con quella categoria e quell'IVA. Maiuscole e minuscole non contano. Se una riga corrisponde a più regole vale la prima in elenco. Le righe senza regola seguono il solito: entrate «INCASSATO» al 22%, uscite da scegliere.</div>
+    ${REGOLE_ERR?'<div style="font-size:12px;color:var(--red);margin-bottom:6px">Regole non lette dal cloud: ricarica la pagina prima di modificarle.</div>':''}
+    ${righe}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn btn-sm" onclick="finRegAdd()">+ Aggiungi regola</button>
+      ${nG?`<button class="btn btn-sm" onclick="finRegApplica()" title="Cambia categoria e IVA delle righe gialle (da verificare) che corrispondono a una regola. Le righe blu e quelle già verificate non vengono toccate.">Applica alle righe da verificare (${nG})</button>`:''}
+      <button class="btn btn-ghost btn-sm" onclick="finToggleRegole(false)">Chiudi</button>
+    </div>
+  </div>`;
+}
+async function _regSalvaEAggiorna(){
+  await salvaRegole();
+  renderRegole();
+  const map=document.getElementById('fi-map');   // anteprima import aperta → la ricalcolo con le regole nuove
+  if(map && map.style.display!=='none' && IMP_ROWS.length) finPreview();
+}
+window.finRegAdd = async function(){
+  if(_regBloccate()) return;
+  if(!Array.isArray(REGOLE)) REGOLE = regoleDefault();
+  REGOLE.push({ id:'r'+Date.now(), testo:'', tipo:'', categoria:'', aliquota:null });
+  await _regSalvaEAggiorna();
+  const t=document.querySelectorAll('#fi-regole .reg-testo'); if(t.length) t[t.length-1].focus();
+};
+window.finRegUpd = async function(i,campo,val){
+  if(_regBloccate()) { renderRegole(); return; }
+  if(!Array.isArray(REGOLE)) REGOLE = regoleDefault();
+  const g=REGOLE[i]; if(!g) return;
+  if(campo==='aliquota'){ const a=parseFloat(val); g.aliquota = isFinite(a) ? a : null; }
+  else g[campo] = String(val==null?'':val).trim();
+  await _regSalvaEAggiorna();
+};
+window.finRegDel = async function(i){
+  if(_regBloccate()) return;
+  if(!Array.isArray(REGOLE)) REGOLE = regoleDefault();
+  const g=REGOLE[i]; if(!g) return;
+  if(!confirm('Eliminare la regola «'+(g.testo||'senza testo')+'»? I movimenti già importati non cambiano.')) return;
+  REGOLE.splice(i,1);
+  await _regSalvaEAggiorna();
+};
+window.finRegApplica = function(){
+  const da=_regDaCambiare(); if(!da.length){ renderRegole(); return; }
+  if(!confirm('Cambio categoria e IVA di '+da.length+' righe gialle (da verificare) secondo le regole.\nLe righe blu e quelle già verificate non vengono toccate.\nProcedo?')) return;
+  const ids=new Set(da.map(m=>m.id)); const arr=load();
+  arr.forEach(m=>{ if(!ids.has(m.id)) return; const g=finRegolaPer((m.descrizione||'')+' '+(m.note||''), m.tipo); if(g){ m.categoria=g.categoria; m.aliquota=g.aliquota; } });
+  save(arr); renderTable(); if(TAB==='res') renderResoconto(); renderRegole();
+  alert('Fatto: '+da.length+' righe aggiornate. Restano gialle: controllale e spuntale come verificate.');
 };
 // ─── ABBINA AMAZON (v3.66) ────────────────────────────────────────────────────
 // Dopo aver importato l'estratto conto, Andrea carica il report ordini di Amazon Business:
