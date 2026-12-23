@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: «🧾 Fattura selezionati» crea in blocco le fatture dei pagamenti collegati agli ordini">v3.85 — 23/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: i pagamenti collegati all’estratto conto senza metodo valgono come BONIFICO">v3.86 — 23/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.85';
+window.APP_VERSION = '3.86';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2368,6 +2368,10 @@ window.fattPdf = function(fid){
   fattCopiaCortesia(xml);
 };
 
+// v3.86: metodo del pagamento per la fattura. Se manca e il pagamento è collegato a una riga
+// dell'estratto conto (finId), i soldi sono arrivati in banca → BONIFICO. Un metodo scritto non si tocca.
+function fattMetodoPag(p){ return (p && p.metodo) || (p && p.finId ? 'BONIFICO' : ''); }
+
 // ── Card nel form ordine ──
 window.renderFattCard = async function(oid){
   const body=document.getElementById('fatt-card-body'); if(!body) return;
@@ -2577,7 +2581,7 @@ window.fattPagamento = function(oid, idx){
   const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
   const p=(o.pagamenti||[])[idx]; if(!p){ alert('Pagamento non trovato: salva prima l\'ordine.'); return; }
   const desc = (p.nota?fattSanifica(p.nota)+' ':'')+'del '+(p.data||new Date().toISOString().slice(0,10))+' - ordine n. '+(o.num||'')+' - '+fattSanifica((o.righe&&o.righe[0]&&(o.righe[0].prodottoNome||''))||'');
-  _fattAnteprima(oid, Number(p.importo)||0, p.metodo||'', desc, oid+'#p'+idx);
+  _fattAnteprima(oid, Number(p.importo)||0, fattMetodoPag(p), desc, oid+'#p'+idx);
 };
 window.fattImportoLibero = function(oid){
   const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
@@ -2640,6 +2644,7 @@ window.collegaVersamentoOrdine = async function(oid, mov, opz){
     const eur = imp.toLocaleString('it-IT', { minimumFractionDigits: 2 }) + ' €';
     if(i >= 0){
       pag[i].finId = mov.id;
+      if(!pag[i].metodo) pag[i].metodo = 'BONIFICO';   // v3.86: arriva dall'estratto conto
       if(typeof _ordLog === 'function') _ordLog(o, 'Versamento ' + eur + ' collegato al Registro Finanziario');
       return { idx: i, agganciato: true };
     }
@@ -16070,17 +16075,18 @@ window.finFatturaSelezionati = async function(){
     if(comp.errore){ scarta(comp.errore); continue; }
     // le fatture già previste in questo blocco per lo stesso ordine contano nel controllo del prezzo
     const fattConPreviste=(cacheFatt[oid]||[]).concat((previste[oid]||[]).map(x=>({stato:'generata', totale:x.lordo, pagamento_key:x.key})));
-    const chk=fattControlla(comp.o, fattConPreviste, lordo, p.metodo||'', key);
+    const metodo=fattMetodoPag(p);
+    const chk=fattControlla(comp.o, fattConPreviste, lordo, metodo, key);
     if(chk.errore){ scarta(chk.errore.split('\n')[0]); continue; }
     const desc=(p.nota?fattSanifica(p.nota)+' ':'')+'del '+(p.data||new Date().toISOString().slice(0,10))+' - ordine n. '+(o.num||'')+' - '+fattSanifica((o.righe&&o.righe[0]&&(o.righe[0].prodottoNome||''))||'');
     (previste[oid]=previste[oid]||[]).push({ lordo, key });
-    ok.push({ m, oid, num:o.num, key, lordo, metodo:p.metodo||'', desc, cliente:chk.cli, mp:chk.mp, provAuto:comp.sigla||'' });
+    ok.push({ m, oid, num:o.num, key, lordo, metodo, metodoDedotto:!p.metodo, desc, cliente:chk.cli, mp:chk.mp, provAuto:comp.sigla||'' });
   }
   if(window._fbStop) return;   // Annulla premuto durante il controllo
   const anno=new Date().getFullYear();
   let ultimo=''; try{ ultimo=await fattUltimoNoto(anno); }catch(e){}
   window._fattBlocco={ anno, ok, scarti };
-  const tabOk = ok.map((x,i)=>`<tr><td class="text-mono fb-num" data-i="${i}">—</td><td>${esc(x.cliente.denominazione)}${x.provAuto?' <span style="font-size:10px;color:var(--amber)" title="Provincia ricavata dalla città">prov. '+esc(x.provAuto)+'</span>':''}<div style="font-size:11px;color:var(--ink3)">ordine ${esc(x.num||'')} · pagato il ${esc(fmtDate(x.m.data))} · ${esc(x.metodo)}</div></td><td class="text-mono" style="text-align:right;white-space:nowrap">${eurF(x.lordo)}</td></tr>`).join('');
+  const tabOk = ok.map((x,i)=>`<tr><td class="text-mono fb-num" data-i="${i}">—</td><td>${esc(x.cliente.denominazione)}${x.provAuto?' <span style="font-size:10px;color:var(--amber)" title="Provincia ricavata dalla città">prov. '+esc(x.provAuto)+'</span>':''}<div style="font-size:11px;color:var(--ink3)">ordine ${esc(x.num||'')} · pagato il ${esc(fmtDate(x.m.data))} · ${esc(x.metodo)}${x.metodoDedotto?' <span title="Nell\'ordine il metodo era vuoto: il pagamento arriva dall\'estratto conto, quindi è un bonifico">(dall\'estratto conto)</span>':''}${x.metodo==='CONTANTI'?' <span style="color:var(--red)">⚠ contanti, ma la riga viene dalla banca: controlla il metodo nell\'ordine</span>':''}</div></td><td class="text-mono" style="text-align:right;white-space:nowrap">${eurF(x.lordo)}</td></tr>`).join('');
   const tabNo = scarti.map(s=>`<li style="margin-bottom:3px"><b>${esc(s.rif)}</b> — ${esc(s.motivo)}</li>`).join('');
   const liberi=(fattUltimoNoto.liberi||[]);
   showModal('Fatture in blocco', `
