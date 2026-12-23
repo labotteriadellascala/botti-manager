@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: payout SumUp/Stripe collegati a più ordini (pagamenti POS + riga commissioni)">v3.87 — 23/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: nuova scheda «Scadenze» con la check-list di fine mese">v3.88 — 23/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.87';
+window.APP_VERSION = '3.88';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -14606,6 +14606,7 @@ let DATA = [], FIN_PIN = '', FIN_UNLOCKED = false, FIN_LOADED = false, _saveT = 
 // tipo ('' = tutti | 'Entrata' | 'Uscita'), categoria (mastrino), aliquota }.
 // REGOLE_ERR = lettura fallita: in quel caso NON si salva, per non sovrascrivere le regole vere.
 let REGOLE = null, REGOLE_ERR = false;
+let SCAD = null, SCAD_ERR = false;   // v3.88: scadenze di fine mese ('fin_scadenze')
 function regoleDefault(){
   const sped = ((MASTRINI||[]).find(m=>/^spedizion/i.test(String(m.nome||'').trim()))||{}).nome || 'Spedizione';
   return [{ id:'r_auctane', testo:'AUCTANE SL', tipo:'', categoria:sped, aliquota:0 }];   // Packlink (era fissa nella v3.83)
@@ -14632,18 +14633,20 @@ async function salvaMastrini(){
 }
 async function caricaFinanzeDaCloud(){
   try{
-    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini','fin_regole']);
+    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini','fin_regole','fin_scadenze']);
     if(error) console.error('Finanze load:', error.message);
     REGOLE_ERR = !!error || !Array.isArray(data);
+    SCAD_ERR = REGOLE_ERR;
+    { const rs=(data||[]).find(r=>r.id==='fin_scadenze'); SCAD = rs && rs.valore && Array.isArray(rs.valore.voci) ? rs.valore : null; }
     { const rr=(data||[]).find(r=>r.id==='fin_regole'); REGOLE = rr && Array.isArray(rr.valore) ? rr.valore : null; }   // null = mai salvate → regole di partenza (solo in memoria)
     let found=false, mastFound=false;
     (data||[]).forEach(r=>{ if(r.id==='fin_movimenti'){ DATA = Array.isArray(r.valore)?r.valore:[]; found=true; } if(r.id==='fin_pin'){ FIN_PIN = r.valore||''; } if(r.id==='fin_mastrini'){ MASTRINI = Array.isArray(r.valore)?r.valore:[]; mastFound=true; } });
     if(!mastFound || !MASTRINI.length){ MASTRINI = Object.keys(DEFAULT_NATURA).map(k=>({nome:k,natura:DEFAULT_NATURA[k]})); await salvaMastrini(); }
     if(migraNatureMastrini()>0) await salvaMastrini();   // riclassificazione nature v3.30 (una tantum)
     if(!found){ let old=[]; try{ old=JSON.parse(localStorage.getItem('fin_movimenti')||'[]'); }catch(e){} DATA = old||[]; if(DATA.length) await salvaFinanze(); }   /* migrazione una-tantum dal vecchio browser */
-  }catch(e){ console.error('Finanze load fail:', e); REGOLE_ERR = true; }
+  }catch(e){ console.error('Finanze load fail:', e); REGOLE_ERR = true; SCAD_ERR = true; }
   finally{ FIN_LOADED = true; }
-  if(FIN_UNLOCKED){ const p=document.getElementById('page-finanze'); if(p&&p.classList.contains('active')){ try{renderTable();renderResoconto();}catch(e){} } }
+  if(FIN_UNLOCKED){ const p=document.getElementById('page-finanze'); if(p&&p.classList.contains('active')){ try{renderTable();renderResoconto();scadAvviso();if(TAB==='scad')renderScadenze();}catch(e){} } }
 }
 window.caricaFinanzeDaCloud = caricaFinanzeDaCloud;
 const imp = m => m.lordo/(1+m.aliquota);
@@ -14686,7 +14689,9 @@ function skeleton(){
    <div class="tabs">
      <div class="tab active" id="fin-t-mov" onclick="finTab('mov')">Movimenti</div>
      <div class="tab" id="fin-t-res" onclick="finTab('res')">Resoconto</div>
+     <div class="tab" id="fin-t-scad" onclick="finTab('scad')">Scadenze</div>
    </div>
+   <div id="fin-scad-avviso"></div>
    <div id="fin-mov">
      <div class="card" id="fin-form" style="display:none;margin-bottom:14px">
        <div class="fin-grid-form">
@@ -14785,7 +14790,8 @@ function skeleton(){
        </table></div>
      </div>
    </div>
-   <div id="fin-res" style="display:none"></div>`;
+   <div id="fin-res" style="display:none"></div>
+   <div id="fin-scad" style="display:none"></div>`;
   BUILT = true;
 }
 
@@ -14837,10 +14843,14 @@ window.finTab = function(t){
   document.getElementById('fin-t-res').classList.toggle('active', t==='res');
   document.getElementById('fin-mov').style.display = t==='mov'?'':'none';
   document.getElementById('fin-res').style.display = t==='res'?'':'none';
+  document.getElementById('fin-t-scad').classList.toggle('active', t==='scad');
+  document.getElementById('fin-scad').style.display = t==='scad'?'':'none';
   // v3.46: si nascondono SOLO i pulsanti del Registro, non tutta la barra
   // (così ↻ Aggiorna e ◫ Dividi restano disponibili anche sul Resoconto)
   ['fin-act-nuovo','fin-act-import'].forEach(i=>{ const b=document.getElementById(i); if(b) b.style.display = t==='mov'?'':'none'; });
   if(t==='res') renderResoconto();
+  if(t==='scad') renderScadenze();
+  scadAvviso();
 };
 window.finOnCat = function(){
   document.getElementById('ff-nat').textContent = nat(document.getElementById('ff-cat').value);
@@ -15665,6 +15675,132 @@ window.finRegApplica = function(){
   save(arr); renderTable(); if(TAB==='res') renderResoconto(); renderRegole();
   alert('Fatto: '+da.length+' righe aggiornate. Restano gialle: controllale e spuntale come verificate.');
 };
+// ─── SCADENZE DI FINE MESE (v3.88) ─────────────────────────────────────────────
+// Check-list mensile gestita da Andrea (impostazioni 'fin_scadenze'):
+// { inizio:'AAAA-MM', voci:[{id,testo,entro}], fatti:{ 'AAAA-MM': { idVoce:{da,il} } } }
+// entro = 0 → ultimo giorno del mese; N → giorno N del mese successivo.
+// Ogni salvataggio rilegge dal cloud e applica solo la modifica (Andrea e Giulia insieme).
+function scadVociDefault(){
+  return [
+    { id:'s_banca',  testo:'Import estratto conto banca nel Registro', entro:0 },
+    { id:'s_carta',  testo:'Import carta di credito', entro:0 },
+    { id:'s_abbina', testo:'Abbinare i pagamenti agli ordini (anche payout SumUp / Stripe)', entro:0 },
+    { id:'s_verif',  testo:'Controllare e spuntare le righe gialle «da verificare»', entro:0 },
+    { id:'s_fatt',   testo:'Emettere le fatture degli incassi del mese e correggere il progressivo su Aruba', entro:0 },
+    { id:'s_forn',   testo:'Registrare le fatture dei fornitori ricevute su Aruba', entro:15 },
+    { id:'s_estere', testo:'Fatture estere (Amazon UE, Meta, Google, Packlink…): autofatture TD17 / TD18', entro:15 },
+    { id:'s_timbr',  testo:'Controllare le timbrature dei dipendenti e mandarle per le paghe', entro:0 },
+    { id:'s_boll',   testo:'Controllare che bollette e addebiti del mese siano pagati', entro:0 },
+    { id:'s_comm',   testo:'Mandare i documenti al commercialista', entro:15 }
+  ];
+}
+const _scKey = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+function scadMeseRif(){ const d=new Date(); return d.getDate()<=15 ? _scKey(new Date(d.getFullYear(), d.getMonth()-1, 1)) : _scKey(d); }
+function scadBase(){ return { inizio: scadMeseRif(), voci: scadVociDefault(), fatti:{} }; }
+function scadDati(){ return (SCAD && typeof SCAD==='object' && Array.isArray(SCAD.voci)) ? SCAD : scadBase(); }
+function scadNomeMese(k){ const [y,m]=k.split('-').map(Number); return MESI[m-1]+' '+y; }
+function scadEntro(k, entro){ const [y,m]=k.split('-').map(Number); return entro>0 ? new Date(y, m, entro) : new Date(y, m, 0); }
+function scadEntroTxt(entro){ return entro>0 ? 'entro il '+entro+' del mese dopo' : 'entro fine mese'; }
+const _scDmy = d => String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
+// mesi da controllare: dall'inizio fino al mese in corso
+function scadMesi(){
+  const s=scadDati(), out=[]; let [y,m]=String(s.inizio||scadMeseRif()).split('-').map(Number);
+  const fine=_scKey(new Date()); let k=y+'-'+String(m).padStart(2,'0'), guard=0;
+  while(k<=fine && guard++<240){ out.push(k); m++; if(m>12){m=1;y++;} k=y+'-'+String(m).padStart(2,'0'); }
+  return out;
+}
+function scadMancanti(k){ const s=scadDati(), f=(s.fatti||{})[k]||{}; return s.voci.filter(v=>!f[v.id]); }
+let _scadCoda = Promise.resolve();   // un salvataggio alla volta (due clic rapidi non si sovrascrivono)
+function scadSalva(fn){ return (_scadCoda = _scadCoda.then(()=>_scadSalva(fn), ()=>_scadSalva(fn))); }
+async function _scadSalva(fn){
+  if(SCAD_ERR){ alert('Le scadenze non sono state lette dal cloud: ricarica la pagina prima di modificarle.'); return false; }
+  try{
+    const { data, error } = await sb.from('impostazioni').select('valore').eq('id','fin_scadenze').maybeSingle();
+    if(error){ alert('Scadenze non salvate: '+error.message); return false; }
+    const cur = (data && data.valore && Array.isArray(data.valore.voci)) ? data.valore : scadBase();
+    if(!cur.fatti) cur.fatti={};
+    fn(cur);
+    const { error:e2 } = await sb.from('impostazioni').upsert({ id:'fin_scadenze', valore: cur });
+    if(e2){ alert('Scadenze non salvate: '+e2.message); return false; }
+    SCAD = cur; return true;
+  }catch(e){ alert('Scadenze non salvate: controlla la connessione.'); return false; }
+  finally{ renderScadenze(); scadAvviso(); }
+}
+let _scadMese = null, _scadEdit = false;
+// avviso in cima al Registro + numero sulla scheda
+function scadAvviso(){
+  const box=document.getElementById('fin-scad-avviso'), tab=document.getElementById('fin-t-scad');
+  if(!box || !tab) return;
+  const rif=scadMeseRif(), oggi=new Date(), g=oggi.getDate();
+  let tot=0, scadute=0, primo=null;
+  scadMesi().filter(k=>k<=rif).forEach(k=>{ scadMancanti(k).forEach(v=>{ tot++; const d=scadEntro(k,v.entro); if(d<new Date(oggi.getFullYear(),oggi.getMonth(),oggi.getDate())) scadute++; if(!primo||d<primo.d) primo={d,k}; }); });
+  tab.innerHTML = 'Scadenze'+(tot?` <span style="background:${scadute?'var(--red,#B3261E)':'var(--accent)'};color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:2px">${tot}</span>`:'');
+  const mostra = tot && (scadute || g<=15 || g>=25);
+  if(!mostra || TAB==='scad'){ box.innerHTML=''; return; }
+  box.innerHTML = `<div class="fin-note" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;${scadute?'background:#FCE8E6;border-color:rgba(179,38,30,.3);color:#8C1D18':''}">
+    <span style="flex:1 1 220px">📋 <b>Scadenze di fine mese:</b> ${tot} da fare${scadute?` · <b>${scadute} scadute</b>`:''}${primo?` · la prima entro il ${_scDmy(primo.d)} (${esc(scadNomeMese(primo.k))})`:''}</span>
+    <button class="btn btn-sm" onclick="finTab('scad')">Apri</button></div>`;
+}
+function renderScadenze(){
+  const root=document.getElementById('fin-scad'); if(!root) return;
+  const s=scadDati(), mesi=scadMesi(), rif=scadMeseRif();
+  if(!_scadMese || !mesi.includes(_scadMese)){
+    // il mese più vecchio con voci mancanti, altrimenti quello di riferimento
+    _scadMese = mesi.find(k=>k<=rif && scadMancanti(k).length) || (mesi.includes(rif)?rif:mesi[mesi.length-1]);
+  }
+  const k=_scadMese, f=(s.fatti||{})[k]||{}, oggi=new Date(); oggi.setHours(0,0,0,0);
+  const fatte=s.voci.filter(v=>f[v.id]).length;
+  const opts=mesi.slice().reverse().map(m=>{ const n=scadMancanti(m).length; return `<option value="${m}" ${m===k?'selected':''}>${esc(scadNomeMese(m))}${n?' · '+n+' da fare':' ✓'}</option>`; }).join('');
+  let h=`<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">
+    <select onchange="finScadMese(this.value)" style="flex:1 1 200px;max-width:280px">${opts}</select>
+    <span style="font-size:13px;color:var(--ink3)">${fatte} di ${s.voci.length} fatte</span>
+    <button class="btn btn-sm" style="margin-left:auto" onclick="finScadEdit(${_scadEdit?'false':'true'})">${_scadEdit?'✓ Fine modifiche':'✎ Modifica elenco'}</button></div>`;
+  if(_scadEdit){
+    const ent=[0,5,10,15,16,20,25];
+    h+=`<div class="card" style="padding:10px 12px"><div style="font-size:12px;color:var(--ink3);margin-bottom:8px">Le modifiche valgono per tutti i mesi e si salvano da sole. Le voci si vedono uguali per Andrea e Giulia.</div>`+
+      s.voci.map((v,i)=>`<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--border2)">
+        <input type="text" value="${esc(v.testo)}" onchange="finScadVoce('${v.id}','testo',this.value)" style="flex:1 1 240px;min-width:0">
+        <select onchange="finScadVoce('${v.id}','entro',this.value)" style="flex:0 0 auto;max-width:190px">${ent.map(e=>`<option value="${e}" ${Number(v.entro)===e?'selected':''}>${esc(scadEntroTxt(e))}</option>`).join('')}</select>
+        <button class="btn btn-sm" ${i?'':'disabled'} onclick="finScadSposta('${v.id}',-1)" title="Su">↑</button>
+        <button class="btn btn-sm" ${i<s.voci.length-1?'':'disabled'} onclick="finScadSposta('${v.id}',1)" title="Giù">↓</button>
+        <button class="btn btn-sm" onclick="finScadDel('${v.id}')" title="Elimina">🗑</button></div>`).join('')+
+      `<button class="btn btn-sm" style="margin-top:10px" onclick="finScadAdd()">+ Aggiungi voce</button></div>`;
+  } else {
+    h+=`<div class="card" style="padding:4px 12px">`+s.voci.map(v=>{
+      const r=f[v.id], d=scadEntro(k,v.entro), scad=!r && d<oggi;
+      return `<label style="display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--border2);cursor:pointer">
+        <input type="checkbox" ${r?'checked':''} onchange="finScadSpunta('${k}','${v.id}',this.checked)" style="width:22px;height:22px;flex:0 0 22px;margin-top:1px">
+        <span style="min-width:0;flex:1">
+          <span style="font-size:14px;${r?'color:var(--ink3);text-decoration:line-through':''}">${esc(v.testo)}</span><br>
+          <span style="font-size:11.5px;color:${scad?'#B3261E':'var(--ink3)'}">${scad?'⚠ scaduta: ':''}entro il ${_scDmy(d)}${r?` · ✓ ${esc(r.da||'')} il ${esc(r.il||'')}`:''}</span>
+        </span></label>`; }).join('')+(s.voci.length?'':'<div style="padding:14px;color:var(--ink3)">Nessuna voce: premi «✎ Modifica elenco» per aggiungerne.</div>')+`</div>`;
+  }
+  root.innerHTML=h;
+}
+window.finScadMese = function(k){ _scadMese=k; renderScadenze(); };
+window.finScadEdit = function(on){ _scadEdit=!!on; renderScadenze(); };
+window.finScadSpunta = function(k, id, on){
+  const em=window.__UTENTE_EMAIL__||'', nome=(typeof UTENTI_NOMI!=='undefined' && UTENTI_NOMI[em]) || em || '—';
+  const d=new Date(), il=_scDmy(d).slice(0,5)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  return scadSalva(cur=>{ const m=cur.fatti[k]=cur.fatti[k]||{}; if(on) m[id]={da:nome, il}; else delete m[id]; });
+};
+window.finScadVoce = function(id, campo, val){
+  if(campo==='testo' && !String(val).trim()){ renderScadenze(); return; }
+  return scadSalva(cur=>{ const v=cur.voci.find(x=>x.id===id); if(v) v[campo] = campo==='entro' ? Number(val)||0 : String(val).trim(); });
+};
+window.finScadSposta = function(id, dir){
+  return scadSalva(cur=>{ const i=cur.voci.findIndex(x=>x.id===id), j=i+dir; if(i<0||j<0||j>=cur.voci.length) return; const t=cur.voci[i]; cur.voci[i]=cur.voci[j]; cur.voci[j]=t; });
+};
+window.finScadDel = function(id){
+  const v=scadDati().voci.find(x=>x.id===id); if(!v) return;
+  if(!confirm('Eliminare la voce «'+v.testo+'»? Sparisce da tutti i mesi, anche dalle spunte già fatte.')) return;
+  return scadSalva(cur=>{ cur.voci=cur.voci.filter(x=>x.id!==id); Object.values(cur.fatti||{}).forEach(m=>{ delete m[id]; }); });
+};
+window.finScadAdd = function(){
+  const t=prompt('Nuova voce della check-list:'); if(!t || !t.trim()) return;
+  return scadSalva(cur=>{ cur.voci.push({ id:'s_'+Date.now().toString(36), testo:t.trim(), entro:0 }); });
+};
+
 // ─── ABBINA AMAZON (v3.66) ────────────────────────────────────────────────────
 // Dopo aver importato l'estratto conto, Andrea carica il report ordini di Amazon Business:
 // ogni riga Amazon del Registro (causale con AMZN/AMAZON, non ancora abbinata) viene
