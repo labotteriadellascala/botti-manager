@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: regole d’importazione gestite da te (⚙ Regole nel pannello Importa)">v3.84 — 22/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: «🧾 Fattura selezionati» crea in blocco le fatture dei pagamenti collegati agli ordini">v3.85 — 23/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.84';
+window.APP_VERSION = '3.85';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -14755,7 +14755,10 @@ function skeleton(){
          <button class="btn btn-sm btn-ghost" onclick="finSelAll(true)">Seleziona tutto</button>
          <button class="btn btn-sm btn-ghost" onclick="finSelAll(false)">Deseleziona tutto</button>
        </div>
-       <button class="btn btn-sm btn-danger" id="fin-del-sel" onclick="finDeleteSelected()" disabled>Elimina selezionati (0)</button>
+       <div style="display:flex;gap:6px;flex-wrap:wrap">
+         <button class="btn btn-sm btn-primary" id="fin-fatt-sel" onclick="finFatturaSelezionati()" disabled title="Crea in un colpo le fatture dei pagamenti selezionati già collegati a un ordine (numeri Aruba consecutivi)">🧾 Fattura selezionati (0)</button>
+         <button class="btn btn-sm btn-danger" id="fin-del-sel" onclick="finDeleteSelected()" disabled>Elimina selezionati (0)</button>
+       </div>
      </div>
      <div class="card" style="padding:0">
        <div class="table-wrap" id="fin-tw"><table>
@@ -16029,6 +16032,137 @@ window.finUpdSelCount = function(){
   const n=document.querySelectorAll('.fin-chk:checked').length;
   const b=document.getElementById('fin-del-sel');
   if(b){ b.textContent='Elimina selezionati ('+n+')'; b.disabled = (n===0); }
+  const f=document.getElementById('fin-fatt-sel');
+  if(f){ f.textContent='🧾 Fattura selezionati ('+n+')'; f.disabled = (n===0); }
+};
+// ─── FATTURE IN BLOCCO DAL REGISTRO (v3.85) ──────────────────────────────────
+// Righe selezionate già collegate a un ordine → una fattura per riga, con gli STESSI controlli e
+// lo STESSO XML della fattura singola dall'ordine (fattControlla / generaXmlFattura), numeri Aruba
+// consecutivi a partire dall'ultimo emesso. Ordine dei numeri = data del pagamento.
+// Se una fattura fallisce mi fermo lì: le precedenti restano valide e i numeri restano senza buchi.
+window.finFatturaSelezionati = async function(){
+  const ids=new Set(Array.from(document.querySelectorAll('.fin-chk:checked')).map(c=>c.value));
+  const righe=load().filter(m=>ids.has(m.id)).sort((a,b)=>(a.data||'').localeCompare(b.data||'') || (Number(a.lordo)||0)-(Number(b.lordo)||0));
+  if(!righe.length) return;
+  window._fbStop=false;
+  showModal('Fatture in blocco', '<div style="padding:20px;text-align:center;color:var(--ink3)">Controllo '+righe.length+' righe…</div>', [{label:'Annulla', action:'window._fbStop=true;closeModal();'}]);
+  const ok=[], scarti=[], cacheOrd={}, cacheFatt={}, previste={};
+  for(const m of righe){
+    const rif = (m.ordineRif||'')+' · '+fmtDate(m.data)+' · '+eurF(Number(m.lordo)||0);
+    const scarta = motivo => scarti.push({ rif, motivo });
+    if(m.tipo!=='Entrata'){ scarta('non è un incasso'); continue; }
+    if(!m.ordineId){ scarta('non è collegata a un ordine: usa prima «Abbina ordini»'); continue; }
+    const oid=String(m.ordineId);
+    try{
+      if(!cacheOrd[oid]){
+        const { data, error } = await sb.from('ordini').select('*').eq('id', oid).maybeSingle();
+        if(error) throw error;
+        if(!data){ scarta('ordine non trovato (forse eliminato)'); continue; }
+        cacheOrd[oid]=_ordDaRiga(data);
+        cacheFatt[oid]=await fattPerOrdine(oid);
+      }
+    }catch(e){ scarta('non riesco a leggere l\'ordine: '+((e&&e.message)||e)); continue; }
+    const o=cacheOrd[oid];
+    const idx=(o.pagamenti||[]).findIndex(p=>p.finId===m.id);
+    if(idx<0){ scarta('nell\'ordine '+(o.num||'')+' non trovo il pagamento collegato a questa riga'); continue; }
+    const p=o.pagamenti[idx], key=oid+'#p'+idx, lordo=Number(p.importo)||0;
+    const comp=await fattCompletaProvincia(o);
+    if(comp.errore){ scarta(comp.errore); continue; }
+    // le fatture già previste in questo blocco per lo stesso ordine contano nel controllo del prezzo
+    const fattConPreviste=(cacheFatt[oid]||[]).concat((previste[oid]||[]).map(x=>({stato:'generata', totale:x.lordo, pagamento_key:x.key})));
+    const chk=fattControlla(comp.o, fattConPreviste, lordo, p.metodo||'', key);
+    if(chk.errore){ scarta(chk.errore.split('\n')[0]); continue; }
+    const desc=(p.nota?fattSanifica(p.nota)+' ':'')+'del '+(p.data||new Date().toISOString().slice(0,10))+' - ordine n. '+(o.num||'')+' - '+fattSanifica((o.righe&&o.righe[0]&&(o.righe[0].prodottoNome||''))||'');
+    (previste[oid]=previste[oid]||[]).push({ lordo, key });
+    ok.push({ m, oid, num:o.num, key, lordo, metodo:p.metodo||'', desc, cliente:chk.cli, mp:chk.mp, provAuto:comp.sigla||'' });
+  }
+  if(window._fbStop) return;   // Annulla premuto durante il controllo
+  const anno=new Date().getFullYear();
+  let ultimo=''; try{ ultimo=await fattUltimoNoto(anno); }catch(e){}
+  window._fattBlocco={ anno, ok, scarti };
+  const tabOk = ok.map((x,i)=>`<tr><td class="text-mono fb-num" data-i="${i}">—</td><td>${esc(x.cliente.denominazione)}${x.provAuto?' <span style="font-size:10px;color:var(--amber)" title="Provincia ricavata dalla città">prov. '+esc(x.provAuto)+'</span>':''}<div style="font-size:11px;color:var(--ink3)">ordine ${esc(x.num||'')} · pagato il ${esc(fmtDate(x.m.data))} · ${esc(x.metodo)}</div></td><td class="text-mono" style="text-align:right;white-space:nowrap">${eurF(x.lordo)}</td></tr>`).join('');
+  const tabNo = scarti.map(s=>`<li style="margin-bottom:3px"><b>${esc(s.rif)}</b> — ${esc(s.motivo)}</li>`).join('');
+  const liberi=(fattUltimoNoto.liberi||[]);
+  showModal('Fatture in blocco', `
+    <div style="font-size:13px;line-height:1.5">
+      ${ok.length?`
+      <div>Apri <b>Aruba</b> e guarda il numero dell'<b>ultima fattura emessa</b>. Scrivilo qui com'è scritto su Aruba:</div>
+      <input id="fb-ultimo" value="${esc(ultimo)}" placeholder="es. 425/26" oninput="finFattBloccoNumeri()" style="width:100%;margin-top:6px;font-family:var(--mono)">
+      ${ultimo?'<div style="font-size:11px;color:var(--amber);margin-top:3px">È l\'ultimo numero che conosce il gestionale: se nel frattempo hai fatto fatture a mano su Aruba, correggilo.</div>':''}
+      ${liberi.length?'<div style="font-size:11.5px;margin-top:6px;padding:6px 8px;background:#FFF6D6;border:1px solid #E8C860;border-radius:6px">C\'è un numero rimasto libero ('+liberi.map(esc).join(', ')+'): qui non lo uso. Se vuoi recuperarlo, fai prima una fattura singola dall\'ordine.</div>':''}
+      <div style="margin-top:10px;font-size:12px;color:var(--ink2)">${ok.length} ${ok.length===1?'fattura':'fatture'} con numeri consecutivi, in ordine di data del pagamento. Data fattura: oggi. TD01, IVA 22% scorporata dal lordo, come la fattura singola.</div>
+      <div class="table-wrap" style="margin-top:6px;max-height:42vh;overflow:auto"><table><thead><tr><th>Numero</th><th>Cliente</th><th style="text-align:right">Totale</th></tr></thead><tbody>${tabOk}</tbody></table></div>
+      <div style="font-family:var(--mono);font-size:12px;margin-top:6px">Totale ${eurF(ok.reduce((s,x)=>s+x.lordo,0))}</div>`
+      :'<div style="color:var(--red)">Nessuna delle righe selezionate si può fatturare.</div>'}
+      ${scarti.length?`<div style="margin-top:12px;font-size:12px"><b>${scarti.length} ${scarti.length===1?'riga esclusa':'righe escluse'}</b> (nessun numero consumato):<ul style="margin:4px 0 0 18px;padding:0;color:var(--ink2)">${tabNo}</ul></div>`:''}
+    </div>`, ok.length ? [
+      {label:'Annulla', action:'closeModal();'},
+      {label:'✓ Crea '+ok.length+' '+(ok.length===1?'fattura':'fatture')+' e scarica gli XML', action:'finFattBloccoConferma()', primary:true},
+    ] : [{label:'Chiudi', action:'closeModal();'}]);
+  finFattBloccoNumeri();
+};
+// Numeri consecutivi dall'ultimo Aruba: ultimo+1, ultimo+2, … (stesso formato di Aruba)
+function _fbNumeri(ultimo, anno, n){
+  const out=[]; let cur=String(ultimo||'').trim();
+  for(let i=0;i<n;i++){ const s=fattNumeroSuccessivo(cur, anno); if(!s) return null; out.push(s); cur=s.numeroDoc; }
+  return out;
+}
+window.finFattBloccoNumeri = function(){
+  const B=window._fattBlocco; if(!B) return;
+  const u=document.getElementById('fb-ultimo'); const nums=_fbNumeri(u?u.value:'', B.anno, B.ok.length);
+  document.querySelectorAll('.fb-num').forEach(td=>{ const i=+td.dataset.i; td.textContent = nums ? nums[i].numeroDoc : '—'; });
+};
+window.finFattBloccoConferma = async function(){
+  const B=window._fattBlocco; if(!B||!B.ok.length) return;
+  const ultimo=((document.getElementById('fb-ultimo')||{}).value||'').trim();
+  if(!ultimo){ alert('Scrivi il numero dell\'ultima fattura emessa su Aruba (guardalo su Aruba).'); return; }
+  const nums=_fbNumeri(ultimo, B.anno, B.ok.length);
+  if(!nums){ alert('Non riesco a ricavare il numero successivo da «'+ultimo+'»: scrivilo com\'è su Aruba, per esempio 425/26.'); return; }
+  if(nums.some(x=>x.numeroDoc.length>20)){ alert('Numero troppo lungo: al massimo 20 caratteri.'); return; }
+  if(!confirm('Creo '+B.ok.length+' fatture, dalla '+nums[0].numeroDoc+' alla '+nums[nums.length-1].numeroDoc+'.\n\nPoi dovrai caricarle TUTTE su Aruba. Procedo?')) return;
+  window._fattBlocco=null;
+  // controllo che nessun numero sia già usato da una fattura del gestionale
+  try{
+    const { data, error } = await sb.from('botti_fatture').select('numero_completo,stato').eq('anno',B.anno).in('numero_completo', nums.map(x=>x.numeroDoc));
+    if(error) throw error;
+    const usati=(data||[]).filter(f=>f.stato!=='annullata').map(f=>f.numero_completo);
+    if(usati.length){ closeModal(); alert('Questi numeri sono già usati da fatture del gestionale: '+usati.join(', ')+'.\nRicontrolla su Aruba l\'ultimo numero emesso. Non ho creato niente.'); return; }
+  }catch(e){ closeModal(); alert('Errore nel controllo dei numeri: '+((e&&e.message)||e)+'\nNon ho creato niente.'); return; }
+  showModal('Fatture in blocco', '<div style="padding:20px;text-align:center;color:var(--ink3)" id="fb-avanz">Creo le fatture…</div>', []);
+  const fatte=[]; let errore='';
+  for(let i=0;i<B.ok.length;i++){
+    const x=B.ok[i], n=nums[i];
+    const av=document.getElementById('fb-avanz'); if(av) av.textContent='Creo la fattura '+(i+1)+' di '+B.ok.length+' ('+n.numeroDoc+')…';
+    try{
+      // il pagamento potrebbe essere stato fatturato nel frattempo (da un altro dispositivo)
+      const gia=await fattPerOrdine(x.oid);
+      if(gia.some(f=>f.stato!=='annullata' && f.pagamento_key===x.key)) throw new Error('il pagamento dell\'ordine '+(x.num||'')+' risulta già fatturato');
+      const gen=generaXmlFattura({ cliente:x.cliente, lordo:x.lordo, mp:x.mp, descrizione:x.desc }, { anno:B.anno, numero:n.numero, numeroDoc:n.numeroDoc });
+      const riga={ anno:B.anno, numero:n.numero, numero_completo:n.numeroDoc, data:gen.dataDoc, tipo:'pagamento', tipo_documento:'TD01',
+        metodo_pagamento:x.metodo, ordine_id:x.oid, cliente:x.cliente.denominazione, imponibile:gen.imponibile, imposta:gen.imposta,
+        totale:gen.totale, xml:gen.xml, stato:'generata', pagamento_key:x.key };
+      const { data:vecchie, error:eV } = await sb.from('botti_fatture').select('id').eq('anno',B.anno).eq('numero_completo',n.numeroDoc).eq('stato','annullata').limit(1);
+      if(eV) throw eV;
+      const { error } = (vecchie && vecchie.length)
+        ? await sb.from('botti_fatture').update(riga).eq('id', vecchie[0].id).eq('stato','annullata')
+        : await sb.from('botti_fatture').insert(riga);
+      if(error){ if(String(error.code)==='23505') throw new Error('nel gestionale c\'è già una fattura '+B.anno+' con il progressivo '+n.numero); throw error; }
+      try{ localStorage.setItem('botti_fatt_ultimo_'+B.anno, n.numeroDoc); }catch(e){}
+      fatte.push({ numeroDoc:n.numeroDoc, numero:n.numero, cliente:x.cliente.denominazione, totale:gen.totale, xml:gen.xml, num:x.num });
+      fattScaricaXml(gen.xml, n.numero, B.anno);
+      await new Promise(r=>setTimeout(r, 450));   // i browser bloccano troppi download nello stesso istante
+    }catch(e){ errore='Mi sono fermato alla fattura '+n.numeroDoc+': '+((e&&e.message)||e)+'. Quella e le successive NON sono state create.'; break; }
+  }
+  window._fbFatte = fatte;
+  const ultimaFatta = fatte.length ? fatte[fatte.length-1].numeroDoc : '';
+  showModal('Fatture create: '+fatte.length, `
+    <div style="font-size:13px;line-height:1.5">
+      ${errore?'<div class="alert alert-amber" style="display:block;padding:6px 10px;margin-bottom:8px;font-size:12px">'+esc(errore)+'</div>':''}
+      ${fatte.length?`<div>Ho scaricato ${fatte.length===1?'l\'XML':fatte.length+' file XML'} nella cartella Download. Se il browser chiede di consentire più download, rispondi sì; altrimenti riscaricali da qui.</div>
+      <div class="table-wrap" style="margin-top:8px;max-height:40vh;overflow:auto"><table><tbody>${fatte.map((f,i)=>`<tr><td class="text-mono"><b>${esc(f.numeroDoc)}</b></td><td>${esc(f.cliente)}<div style="font-size:11px;color:var(--ink3)">ordine ${esc(f.num||'')}</div></td><td class="text-mono" style="text-align:right;white-space:nowrap">${eurF(f.totale)}</td><td style="white-space:nowrap"><button class="btn btn-sm" onclick="fattCopiaCortesia(window._fbFatte[${i}].xml)" title="Copia di cortesia stampabile">📄 PDF</button> <button class="btn btn-sm" onclick="fattScaricaXml(window._fbFatte[${i}].xml, window._fbFatte[${i}].numero, ${B.anno})">↓ XML</button></td></tr>`).join('')}</tbody></table></div>
+      <div style="margin-top:10px;font-size:12px;line-height:1.55"><b>Adesso su Aruba:</b><br>1. Carica tutti gli XML, controlla l'anteprima di ognuno e inviali.<br>2. Poi correggi il progressivo di Aruba («Modifica progressivo») a <b>${esc(ultimaFatta)}</b>: Aruba non lo fa avanzare da solo con i file caricati, e la prossima fattura a mano sarebbe un doppione.<br>3. Se una fattura NON la carichi, aprila dal suo ordine e premi «✕ non caricata», così il numero torna libero.</div>`
+      :'<div>Nessuna fattura creata.</div>'}
+    </div>`, [{label:'Chiudi', action:'closeModal();'}]);
 };
 window.finDeleteSelected = function(){
   const ids=Array.from(document.querySelectorAll('.fin-chk:checked')).map(c=>c.value);
