@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: i pagamenti collegati all’estratto conto senza metodo valgono come BONIFICO">v3.86 — 23/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: payout SumUp/Stripe collegati a più ordini (pagamenti POS + riga commissioni)">v3.87 — 23/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.86';
+window.APP_VERSION = '3.87';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2644,13 +2644,13 @@ window.collegaVersamentoOrdine = async function(oid, mov, opz){
     const eur = imp.toLocaleString('it-IT', { minimumFractionDigits: 2 }) + ' €';
     if(i >= 0){
       pag[i].finId = mov.id;
-      if(!pag[i].metodo) pag[i].metodo = 'BONIFICO';   // v3.86: arriva dall'estratto conto
+      if(!pag[i].metodo) pag[i].metodo = opz.metodo || 'BONIFICO';   // v3.86: arriva dall'estratto conto (v3.87: POS per i payout SumUp/Stripe)
       if(typeof _ordLog === 'function') _ordLog(o, 'Versamento ' + eur + ' collegato al Registro Finanziario');
       return { idx: i, agganciato: true };
     }
     const versato = pag.reduce((s, p) => s + (Number(p.importo) || 0), 0), prezzo = Number(o.prezzoTotale) || 0;
     if(prezzo > 0 && versato + imp > prezzo + 0.005 && !opz.forza) return { errore: 'supera', supera: true, versato, prezzo };
-    pag.push({ data: mov.data || new Date().toISOString().slice(0, 10), importo: imp, metodo: 'BONIFICO',
+    pag.push({ data: mov.data || new Date().toISOString().slice(0, 10), importo: imp, metodo: opz.metodo || 'BONIFICO',
                nota: (prezzo > 0 && versato + imp >= prezzo - 0.005) ? 'Saldo' : 'Acconto', finId: mov.id });
     if(typeof _ordLog === 'function') _ordLog(o, 'Versamento ' + eur + ' aggiunto dal Registro Finanziario');
     return { idx: pag.length - 1, aggiunto: true };
@@ -14973,7 +14973,7 @@ function renderTable(){
     if(fE && (m.evento||'')!==fE) return false;
     if(fCol==='carta'){ if(!m.carta) return false; }   // 💳: per flag, anche se la riga ha altri colori (giallo/blu…)
     else if(fCol && coloreDi(m)!==fCol) return false;
-    if(q){ const hay=(dmy(m.data)+' '+(m.data||'')+' '+(m.tipo||'')+' '+(m.categoria||'')+' '+nat(m.categoria)+' '+(m.descrizione||'')+' '+(m.evento||'')+' '+(m.lordo==null?'':m.lordo)+' '+(m.note||'')+' '+(m.pagato||'')+' '+(m.ordineRif||'')).toLowerCase(); if(!hay.includes(q)) return false; }
+    if(q){ const hay=(dmy(m.data)+' '+(m.data||'')+' '+(m.tipo||'')+' '+(m.categoria||'')+' '+nat(m.categoria)+' '+(m.descrizione||'')+' '+(m.evento||'')+' '+(m.lordo==null?'':m.lordo)+' '+(m.note||'')+' '+(m.pagato||'')+' '+(m.ordineRif||'')+' '+((m.ordini||[]).map(l=>l.rif).join(' '))).toLowerCase(); if(!hay.includes(q)) return false; }
     return true;
   });
   const cntEl=document.getElementById('mov-count'); const nVer=all.filter(m=>m.daVerif).length; if(cntEl) cntEl.textContent = arr.length+' su '+all.length+(nVer?(' · '+nVer+' da verificare'):'');
@@ -15142,7 +15142,7 @@ function _finResiduo(m){ return Math.max(0, (m.lordo||0) - _finCassaLordo(m)); }
 // ri-importata è identica (→ duplicato), mentre due movimenti veri dello stesso
 // giorno/importo hanno causali diverse (orario, N. bonifico, riferimenti).
 function _finNorm(s){ return String(s==null?'':s).replace(/\s+/g,' ').trim().toLowerCase(); }
-function _finDupKey(x){ return (x.tipo==='Entrata'?'E|':'U|')+(x.data||'')+'|'+(Number(x.lordo)||0).toFixed(2)+'|'+_finNorm(x.descrizione); }
+function _finDupKey(x){ return (x.tipo==='Entrata'?'E|':'U|')+(x.data||'')+'|'+(Number(x.lordoBanca!=null?x.lordoBanca:x.lordo)||0).toFixed(2)+'|'+_finNorm(x.descrizione); }   // v3.87: lordoBanca = importo arrivato in banca (payout)
 
 // Apre/chiude il dettaglio mastrini di una natura nella tabella "Costi medi mensili per natura"
 window.mcToggleNat = function(i){
@@ -15874,8 +15874,9 @@ function ordPunteggio(m, o){
   return { s, mot };
 }
 function _finOrdCell(m){
+  if(m.ordini && m.ordini.length) return `<div style="margin-top:3px;font-size:11px">${m.ordini.map(l=>`<div style="display:flex;gap:4px;align-items:center"><a href="javascript:void 0" onclick="finApriOrdine('${esc(String(l.id))}')" title="Apri l'ordine collegato" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px">📦 ${esc(l.rif||'Ordine')}</a><span class="text-mono" style="color:var(--ink3)">${eurF(l.importo)}</span></div>`).join('')}<div style="color:var(--ink3);margin-top:2px">payout ${eurF(m.lordoBanca!=null?m.lordoBanca:m.lordo)}${m.commissione?' · commissioni '+eurF(m.commissione):''} <button class="btn btn-sm btn-ghost" style="padding:0 5px;font-size:10px;line-height:1.4" title="Scollega tutti gli ordini da questo payout" onclick="finScollegaMulti('${m.id}')">✕</button></div></div>`;
   if(m.ordineId) return `<div style="margin-top:3px;display:flex;gap:4px;align-items:center;font-size:11px"><a href="javascript:void 0" onclick="finApriOrdine('${esc(String(m.ordineId))}')" title="Apri l'ordine collegato" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px">📦 ${esc(m.ordineRif||'Ordine')}</a><button class="btn btn-sm btn-ghost" style="padding:0 5px;font-size:10px;line-height:1.4" title="Scollega dall'ordine" onclick="finScollega('${m.id}')">✕</button></div>`;
-  if(m.tipo==='Entrata') return `<button class="btn btn-sm" style="margin-top:3px;font-size:10.5px;padding:1px 7px" title="Collega questo incasso a un ordine (acconto o saldo)" onclick="finCollegaRiga('${m.id}')">🔗 Ordine</button>`;
+  if(m.tipo==='Entrata') return `<button class="btn btn-sm" style="margin-top:3px;font-size:10.5px;padding:1px 7px" title="Collega questo incasso a un ordine (acconto o saldo)" onclick="finCollegaRiga('${m.id}')">🔗 Ordine</button>${FIN_PAYOUT_RE.test(m.descrizione||'')?` <button class="btn btn-sm" style="margin-top:3px;font-size:10.5px;padding:1px 7px" title="Payout SumUp/Stripe: collega tutti gli ordini che comprende" onclick="finCollegaMulti('${m.id}')">🔗 Più ordini</button>`:''}`;
   return '';
 }
 window.finApriOrdine = function(oid){
@@ -15906,7 +15907,7 @@ async function _finCollegaMolti(scelte, forza){
   const arr = load(); const ok = [], saltate = [], superate = [];
   for(const s of scelte){
     const m = arr.find(x=>x.id===s.mid);
-    if(!m || m.ordineId){ saltate.push('una riga era già collegata o è stata eliminata'); continue; }
+    if(!m || m.ordineId || (m.ordini&&m.ordini.length)){ saltate.push('una riga era già collegata o è stata eliminata'); continue; }
     const r = await window.collegaVersamentoOrdine(s.oid, { id:m.id, data:m.data, lordo:m.lordo }, { forza });
     if(r.supera){ superate.push({ s, m, r }); continue; }
     if(r.errore){ saltate.push((r.o?ordRif(r.o)+': ':'')+r.errore); continue; }
@@ -15930,6 +15931,7 @@ window.finCollegaRiga = function(id){
   const dmy = s=>{ const q=String(s||'').split('-'); return q.length===3?q[2]+'/'+q[1]+'/'+q[0]:(s||''); };
   showModal('Collega a un ordine', `
     <div style="font-size:12.5px;color:var(--ink2);margin-bottom:8px;word-break:break-word"><span class="text-mono">${dmy(m.data)} · +${eurF(m.lordo)}</span><br>${esc(String(m.descrizione||'').replace(/\s+/g,' ').slice(0,140))}</div>
+    <div style="font-size:12px;margin-bottom:8px;padding:6px 8px;background:#F3EEE4;border-radius:6px">È un <b>payout SumUp / Stripe</b> che comprende più ordini? <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 8px" onclick="finCollegaMulti(window._fcMid)">Collega più ordini</button></div>
     <input id="fc-q" placeholder="Cerca per numero d'ordine o cliente…" oninput="finCollegaFiltra()" style="width:100%">
     <div id="fc-list" style="max-height:52vh;overflow:auto;margin-top:8px"></div>`, [{label:'Annulla', action:'closeModal()'}]);
   finCollegaFiltra();
@@ -15971,6 +15973,131 @@ window.finScollega = async function(id){
   if(x){ delete x.ordineId; delete x.ordineRif; save(arr); }
   renderTable();
 };
+// ─── PAYOUT SUMUP / STRIPE → PIÙ ORDINI (v3.87) ─────────────────────────────
+// Un payout è la somma di più pagamenti con carta, al netto delle commissioni. Scelte di Andrea (23/12/2026):
+//  • negli ordini i pagamenti si segnano POS → in fattura MP08 (carta di pagamento);
+//  • la differenza tra gli ordini e il payout diventa una riga in uscita «Commissioni», IVA 0%, da verificare.
+// Perché tornino sia la cassa sia la competenza, la riga del payout passa al LORDO degli ordini e
+// lordoBanca conserva l'importo arrivato in banca (serve a riconoscere i doppioni all'import):
+// lordo − commissioni = quello che è arrivato in banca.
+const FIN_PAYOUT_RE = /sum\s*up|stripe|paypal|satispay/i;
+let _fmSel = {};   // id ordine → importo scritto da Andrea (testo)
+const _fmDmy = s=>{ const q=String(s||'').split('-'); return q.length===3?q[2]+'/'+q[1]+'/'+q[0]:(s||''); };
+const _fmR2 = n => Math.round((Number(n)||0)*100)/100;
+const _fmPosLibero = o => (o.pagamenti||[]).find(p=>!p.finId && String(p.metodo||'').toUpperCase()==='POS');
+window.finCollegaMulti = function(mid){
+  const m = load().find(x=>x.id===mid); if(!m) return;
+  if(m.ordineId){ alert('Questa riga è già collegata a un ordine: scollegala prima (✕).'); return; }
+  if(m.ordini && m.ordini.length){ alert('Questo payout è già collegato: per cambiarlo scollegalo (✕) e rifallo.'); return; }
+  window._fmMid = mid; _fmSel = {};
+  const banca = Number(m.lordoBanca!=null?m.lordoBanca:m.lordo)||0;
+  showModal('Payout: collega più ordini', `
+    <div style="font-size:12.5px;color:var(--ink2);margin-bottom:6px;word-break:break-word"><span class="text-mono">${_fmDmy(m.data)} · arrivati in banca ${eurF(banca)}</span><br>${esc(String(m.descrizione||'').replace(/\s+/g,' ').slice(0,140))}</div>
+    <div style="font-size:12px;color:var(--ink2);margin-bottom:6px">Spunta gli ordini compresi nel payout e scrivi quanto ha pagato con carta ognuno (importo pieno, commissioni comprese). Negli ordini i pagamenti vengono segnati <b>POS</b>; la differenza col payout diventa una riga «Commissioni».</div>
+    <input id="fm-q" placeholder="Cerca per numero d'ordine o cliente…" oninput="finMultiFiltra()" style="width:100%">
+    <div id="fm-list" style="max-height:38vh;overflow:auto;margin-top:8px"></div>
+    <div id="fm-tot" style="margin-top:8px;font-size:12.5px"></div>`,
+    [{label:'Annulla', action:'closeModal()'}, {label:'Collega', action:'finMultiApplica()', primary:true}]);
+  finMultiFiltra(); finMultiTot();
+  setTimeout(()=>{ const q=document.getElementById('fm-q'); if(q) q.focus(); }, 60);
+};
+window.finMultiFiltra = function(){
+  const box=document.getElementById('fm-list'); if(!box) return;
+  const q=ordNorm((document.getElementById('fm-q')||{}).value);
+  const isSel = o => _fmSel[o.id]!=null;
+  let l = ordLista();
+  if(q) l = l.filter(o=>isSel(o) || ordNorm(o.num+' '+o.cliente).includes(q));
+  l.sort((a,b)=> (isSel(b)-isSel(a)) || ((!!_fmPosLibero(b))-(!!_fmPosLibero(a))) || String(b.creato||'').localeCompare(String(a.creato||'')));
+  box.innerHTML = l.slice(0,40).map(o=>{
+    const sel=isSel(o), res=Math.max(0,(Number(o.prezzoTotale)||0)-ordVersato(o)), pl=_fmPosLibero(o), oid=esc(String(o.id));
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--border)">
+      <label style="display:flex;gap:8px;align-items:center;flex:1 1 220px;min-width:0;cursor:pointer"><input type="checkbox" style="width:auto" ${sel?'checked':''} onchange="finMultiSpunta('${oid}',this.checked)">
+        <span style="min-width:0"><b>${esc(ordRif(o))}</b><br><span style="font-size:11px;color:var(--ink3)">prezzo ${eurF(o.prezzoTotale||0)} · da incassare ${eurF(res)}${pl?' · <span style="color:var(--green)">pagamento POS da '+eurF(pl.importo)+' non collegato</span>':''}</span></span></label>
+      ${sel?`<input type="number" step="0.01" inputmode="decimal" class="fc" style="width:110px;text-align:right" value="${esc(_fmSel[o.id])}" oninput="finMultiImporto('${oid}',this.value)">`:''}
+    </div>`;
+  }).join('') || '<div style="color:var(--ink3);font-size:12px">Nessun ordine trovato.</div>';
+};
+window.finMultiSpunta = function(oid, on){
+  if(on){
+    const o=ordLista().find(x=>String(x.id)===String(oid)); if(!o) return;
+    const pl=_fmPosLibero(o), res=Math.max(0,(Number(o.prezzoTotale)||0)-ordVersato(o));
+    const libero=(o.pagamenti||[]).find(p=>!p.finId);   // pagamento già scritto nell'ordine ma non ancora collegato
+    _fmSel[o.id] = pl ? String(_fmR2(pl.importo)) : (res>0 ? String(_fmR2(res)) : (libero ? String(_fmR2(libero.importo)) : ''));
+  } else { Object.keys(_fmSel).forEach(k=>{ if(String(k)===String(oid)) delete _fmSel[k]; }); }
+  finMultiFiltra(); finMultiTot();
+};
+window.finMultiImporto = function(oid, v){ Object.keys(_fmSel).forEach(k=>{ if(String(k)===String(oid)) _fmSel[k]=v; }); finMultiTot(); };
+function _fmScelte(){ return Object.keys(_fmSel).map(oid=>({ oid, imp:_fmR2(parseFloat(String(_fmSel[oid]).replace(',','.'))) })); }
+window.finMultiTot = function(){
+  const box=document.getElementById('fm-tot'); const m=load().find(x=>x.id===window._fmMid); if(!box||!m) return;
+  const sc=_fmScelte(), banca=Number(m.lordoBanca!=null?m.lordoBanca:m.lordo)||0, somma=_fmR2(sc.reduce((s,x)=>s+(x.imp||0),0)), comm=_fmR2(somma-banca);
+  let avviso='';
+  if(!sc.length) avviso='<span style="color:var(--ink3)">Nessun ordine spuntato.</span>';
+  else if(comm<-0.005) avviso='<span style="color:var(--red)">La somma degli ordini è minore del payout: manca qualche ordine o un importo.</span>';
+  else if(somma>0 && comm>somma*0.08) avviso='<span style="color:var(--amber)">Commissioni oltre l\'8% degli ordini: controlla gli importi.</span>';
+  box.innerHTML = `<div class="text-mono">Ordini ${eurF(somma)} · payout ${eurF(banca)} · <b>commissioni ${eurF(Math.max(0,comm))}</b></div>${avviso?'<div style="margin-top:3px;font-size:12px">'+avviso+'</div>':''}`;
+};
+window.finMultiApplica = async function(){
+  const mid=window._fmMid; const m0=load().find(x=>x.id===mid); if(!m0) return;
+  const sc=_fmScelte();
+  if(!sc.length){ alert('Spunta almeno un ordine.'); return; }
+  if(sc.some(s=>!(s.imp>0))){ alert('Ogni ordine spuntato deve avere un importo maggiore di zero.'); return; }
+  const banca=_fmR2(m0.lordoBanca!=null?m0.lordoBanca:m0.lordo), somma=_fmR2(sc.reduce((s,x)=>s+x.imp,0)), comm=_fmR2(somma-banca);
+  if(comm<-0.005){ alert('La somma degli ordini ('+eurF(somma)+') è minore del payout ('+eurF(banca)+'): manca qualche ordine o un importo è sbagliato.'); return; }
+  const sup=sc.filter(s=>{ const o=ordLista().find(x=>String(x.id)===String(s.oid)); if(!o) return false; const pr=Number(o.prezzoTotale)||0;
+    const aggancia=(o.pagamenti||[]).some(p=>!p.finId && Math.abs((Number(p.importo)||0)-s.imp)<0.005); return pr>0 && !aggancia && ordVersato(o)+s.imp>pr+0.005; });
+  if(sup.length && !confirm('Con questo importo '+(sup.length===1?'l\'ordine':'gli ordini')+' '+sup.map(s=>ordRif(ordLista().find(x=>String(x.id)===String(s.oid))).split(' · ')[0]).join(', ')+' supera il prezzo.\n\nCollegare lo stesso?')) return;
+  if(!confirm('Collego '+sc.length+' ordini al payout di '+eurF(banca)+'.\nNegli ordini i pagamenti vengono segnati POS (carta).'+(comm>0.005?'\n\nCreo una riga in uscita «Commissioni» da '+eurF(comm)+' (IVA 0%, da verificare) e la riga del payout passa a '+eurF(somma)+', cioè gli ordini commissioni comprese: così cassa e conti tornano con la banca.':'')+'\n\nProcedo?')) return;
+  closeModal();
+  await new Promise(r=>setTimeout(r,700));
+  await caricaFinanzeDaCloud();   // il Registro si salva tutto insieme: lo rileggo prima di scrivere
+  let arr=load(), m=arr.find(x=>x.id===mid);
+  if(!m || m.ordineId || (m.ordini&&m.ordini.length)){ renderTable(); alert('Nel frattempo la riga è cambiata (già collegata o eliminata): non ho fatto niente.'); return; }
+  const fatti=[], errori=[];
+  for(const s of sc){
+    const r=await window.collegaVersamentoOrdine(s.oid, { id:mid, data:m.data, lordo:s.imp }, { forza:true, metodo:'POS' });
+    if(r.errore){ errori.push((r.o?ordRif(r.o).split(' · ')[0]+': ':'')+r.errore); continue; }
+    fatti.push({ id:r.o.id, rif:ordRif(r.o), importo:s.imp, aggiunto:!!r.aggiunto });
+  }
+  if(!fatti.length){ alert('Nessun ordine collegato:\n'+errori.join('\n')); return; }
+  arr=load(); m=arr.find(x=>x.id===mid);
+  if(!m){ alert('La riga del payout non c\'è più: gli ordini sono stati aggiornati, controllali.'); return; }
+  m.ordini=fatti; if(m.lordoBanca==null) m.lordoBanca=banca;
+  let msg='✓ Payout collegato a '+fatti.length+' ordini.';
+  const aggiunti=fatti.filter(f=>f.aggiunto).length;
+  if(aggiunti) msg+='\nSu '+aggiunti+' ordini il pagamento è stato AGGIUNTO (POS): controllali.';
+  if(errori.length){
+    msg+='\n\nNON collegati:\n'+errori.map(e=>'• '+e).join('\n')+'\n\nNon ho creato la riga commissioni e l\'importo del payout non è cambiato: scollega tutto (✕) e rifai il collegamento.';
+  } else if(comm>0.005){
+    const catC=((MASTRINI||[]).find(x=>/^commission/i.test(String(x.nome||'').trim()))||{}).nome || 'Commissioni';
+    const prov=(String(m.descrizione||'').match(FIN_PAYOUT_RE)||[''])[0].replace(/\s+/g,'').toUpperCase();
+    const c={ id:'m'+Date.now()+'c', data:m.data, tipo:'Uscita', categoria:catC,
+      descrizione:'Commissioni '+(prov||'payout')+' sul payout del '+_fmDmy(m.data)+' ('+fatti.map(f=>f.rif.split(' · ')[0]).join(', ')+')',
+      evento:'', lordo:comm, aliquota:0, pagato:'SI', dataSaldo:m.dataSaldo||m.data, note:'', daVerif:true, commDi:mid };
+    arr.push(c); m.lordo=somma; m.commissione=comm; m.commId=c.id;
+    msg+='\n\nCreata la riga «Commissioni» da '+eurF(comm)+' (gialla, da verificare). Il payout ora vale '+eurF(somma)+' (lordo degli ordini).';
+  }
+  save(arr); renderTable(); renderResoconto();
+  alert(msg);
+};
+window.finScollegaMulti = async function(mid){
+  const m=load().find(x=>x.id===mid); if(!m || !(m.ordini&&m.ordini.length)) return;
+  if(!confirm('Scollegare i '+m.ordini.length+' ordini da questo payout?\n\nNegli ordini i pagamenti restano (non li cancello, per non toccare eventuali fatture): se erano sbagliati, toglili a mano.'+(m.commId?'\n\nLa riga «Commissioni» creata in automatico viene eliminata e il payout torna a '+eurF(m.lordoBanca!=null?m.lordoBanca:m.lordo)+'.':''))) return;
+  const errori=[];
+  for(const l of m.ordini){ const r=await window.scollegaVersamentoOrdine(l.id, mid); if(r.errore && !r.nonTrovato) errori.push(String(l.rif||'').split(' · ')[0]+': '+r.errore); }
+  if(errori.length){ alert('Non riesco ad aggiornare questi ordini, quindi non scollego niente nel Registro:\n'+errori.join('\n')+'\n\nRiprova tra poco.'); return; }
+  await new Promise(r=>setTimeout(r,700));
+  await caricaFinanzeDaCloud();
+  let arr=load(); const x=arr.find(y=>y.id===mid);
+  if(x){
+    const commId=x.commId;
+    if(x.lordoBanca!=null) x.lordo=x.lordoBanca;
+    delete x.lordoBanca; delete x.ordini; delete x.commissione; delete x.commId;
+    if(commId) arr=arr.filter(y=>y.id!==commId);
+    save(arr);
+  }
+  renderTable(); renderResoconto();
+};
 // Pannello «Abbina ordini»: proposte per tutte le entrate non collegate
 let ORDP = [];
 window.finToggleOrdini = function(on){
@@ -15980,7 +16107,7 @@ window.finToggleOrdini = function(on){
 };
 function ordpCalcola(){
   const box = document.getElementById('ordp-res'); if(!box) return;
-  const righe = load().filter(m=>m.tipo==='Entrata' && !m.ordineId && !m.amazonOrdine && (Number(m.lordo)||0)>0);
+  const righe = load().filter(m=>m.tipo==='Entrata' && !m.ordineId && !(m.ordini&&m.ordini.length) && !m.amazonOrdine && (Number(m.lordo)||0)>0);
   ORDP = righe.map(m=>{
     const c = ordLista().map(o=>Object.assign({o}, ordPunteggio(m,o))).filter(x=>x.s>=25).sort((a,b)=>b.s-a.s).slice(0,6);
     const top=c[0], sec=c[1];
@@ -16052,12 +16179,19 @@ window.finFatturaSelezionati = async function(){
   window._fbStop=false;
   showModal('Fatture in blocco', '<div style="padding:20px;text-align:center;color:var(--ink3)">Controllo '+righe.length+' righe…</div>', [{label:'Annulla', action:'window._fbStop=true;closeModal();'}]);
   const ok=[], scarti=[], cacheOrd={}, cacheFatt={}, previste={};
-  for(const m of righe){
-    const rif = (m.ordineRif||'')+' · '+fmtDate(m.data)+' · '+eurF(Number(m.lordo)||0);
+  // v3.87: un payout SumUp/Stripe collegato a più ordini dà una fattura per ogni ordine
+  const coppie=[];
+  righe.forEach(m=>{
+    if(m.ordini && m.ordini.length) m.ordini.forEach(l=>coppie.push({ m, oid:String(l.id), rifO:l.rif, imp:l.importo }));
+    else coppie.push({ m, oid:m.ordineId?String(m.ordineId):'', rifO:m.ordineRif, imp:m.lordo });
+  });
+  for(const cp of coppie){
+    const m=cp.m;
+    const rif = (cp.rifO||'')+' · '+fmtDate(m.data)+' · '+eurF(Number(cp.imp)||0);
     const scarta = motivo => scarti.push({ rif, motivo });
     if(m.tipo!=='Entrata'){ scarta('non è un incasso'); continue; }
-    if(!m.ordineId){ scarta('non è collegata a un ordine: usa prima «Abbina ordini»'); continue; }
-    const oid=String(m.ordineId);
+    if(!cp.oid){ scarta('non è collegata a un ordine: usa prima «Abbina ordini»'); continue; }
+    const oid=cp.oid;
     try{
       if(!cacheOrd[oid]){
         const { data, error } = await sb.from('ordini').select('*').eq('id', oid).maybeSingle();
