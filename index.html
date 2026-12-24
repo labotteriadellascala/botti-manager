@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: nuova scheda «Scadenze» con la check-list di fine mese">v3.88 — 23/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini evento: fattura della caparra senza convertire l'ordine">v3.89 — 24/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.88';
+window.APP_VERSION = '3.89';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2168,7 +2168,7 @@ async function fattUltimoNoto(anno){
       if(f.stato==='annullata') annullati.add(f.numero_completo); else { validi.add(f.numero_completo); cand.push(f.numero_completo); }
     });
   }catch(e){}
-  (DB.get('ordini')||[]).forEach(o=>(o.fattureAruba||[]).forEach(f=>{ if(String(f.il||'').slice(0,4)===String(anno)){ cand.push(f.numero); validi.add(String(f.numero)); } }));
+  (DB.get('ordini')||[]).concat(getOrdiniEvento()).forEach(o=>(o.fattureAruba||[]).forEach(f=>{ if(String(f.il||'').slice(0,4)===String(anno)){ cand.push(f.numero); validi.add(String(f.numero)); } }));
   try{ const l=localStorage.getItem('botti_fatt_ultimo_'+anno); if(l && !(annullati.has(l) && !validi.has(l))) cand.push(l); }catch(e){}
   let best='', bn=0;
   cand.forEach(c=>{ const n=fattProgressivo(c, anno); if(n>bn){ bn=n; best=String(c); } });
@@ -2186,7 +2186,7 @@ function fattClienteDaOrdine(o){
   const isPiva = /^\d{11}$/.test(cfRaw);
   return {
     denominazione: o.cliente||'',
-    partitaIva: isPiva?cfRaw:'', codiceFiscale: isPiva?'':cfRaw,
+    partitaIva: isPiva?cfRaw:'', codiceFiscale: isPiva?(o.cfPersona||''):cfRaw,
     indirizzo: ind.via||'', cap: ind.cap||'', comune: ind.citta||'', provincia: (ind.provincia||'').toUpperCase(),
     nazione:'IT', codiceDestinatario:'0000000', pec:'',
   };
@@ -2248,11 +2248,175 @@ async function fattProssimoNumero(anno){
   if(error) throw error;
   return (data&&data.length?Number(data[0].numero):0)+1;
 }
+const FATT_CAMPI = 'id,anno,numero,numero_completo,data,tipo,metodo_pagamento,totale,stato,pagamento_key,xml';
 async function fattPerOrdine(oid){
-  const { data, error } = await sb.from('botti_fatture').select('id,anno,numero,numero_completo,data,tipo,metodo_pagamento,totale,stato,pagamento_key,xml').eq('ordine_id',oid).order('created_at');
+  if(_fattEOe(oid)) return _fattPerEvento(String(oid).slice(3));
+  const { data, error } = await sb.from('botti_fatture').select(FATT_CAMPI).eq('ordine_id',oid).order('created_at');
+  if(error) throw error;
+  // ordine nato da un ordine evento: contano anche le fatture della caparra fatte PRIMA della conversione
+  const ev = _fattEventoDi(oid);
+  if(!ev) return data||[];
+  const sue = (await _fattPerEvento(ev.id)).map(f=>Object.assign({}, f, { pagamento_key:_fattChiaveSuOrdine(f.pagamento_key, ev) }));
+  return sue.concat(data||[]);
+}
+
+// ── Fattura della caparra dall'ORDINE EVENTO, senza convertirlo (v3.89) ──
+// L'ordine evento entra nelle funzioni fattura come un ordine normale con id 'oe:<id>' e un solo pagamento
+// (la caparra). In botti_fatture: ordine_id NULL, pagamento_key 'oe:<id>#p0'. Dopo la conversione l'ordine
+// vero la ritrova (dati.oeId + pagamento con oeCaparra): la caparra NON si può fatturare due volte.
+const OE_NOTA_CAPARRA = 'Caparra versata in fiera';
+function _fattEOe(oid){ return String(oid||'').startsWith('oe:'); }
+async function _fattPerEvento(id){
+  const { data, error } = await sb.from('botti_fatture').select(FATT_CAMPI).like('pagamento_key','oe:'+id+'#%').order('created_at');
   if(error) throw error;
   return data||[];
 }
+function _fattOrdineDaEvento(oe){
+  const pul = s=>String(s||'').replace(/\s/g,'').toUpperCase();
+  const cf = pul(oe.cf), piva = pul(oe.piva).replace(/^IT(?=\d{11}$)/,'');
+  // città scritta "Livo (CO)": la sigla va nella provincia, non nel nome del comune
+  const m = String(oe.citta||'').trim().match(/^(.+?)\s*\(\s*([A-Za-z]{2})\s*\)$/);
+  const caparra = parseFloat(oe.caparra)||0;
+  return {
+    id:'oe:'+oe._id, num:oe.num, _evento:true, cliente:oe.ragioneSociale||'', cf:piva||cf, cfPersona:(piva && cf.length===16)?cf:'',
+    prezzoTotale:parseFloat(oe.totale)||0, fattUgualeSpedizione:true,
+    indirizzoSpedizione:{ via:oe.indirizzo||'', cap:String(oe.cap||'').trim(), citta:m?m[1]:String(oe.citta||'').trim(), provincia:m?m[2].toUpperCase():'' },
+    pagamenti: caparra>0 ? [{ data:oe.data||'', importo:caparra, metodo:oe.metodoCaparra||'', nota:OE_NOTA_CAPARRA }] : [],
+    fattureAruba:oe.fattureAruba||[],
+  };
+}
+function _fattTrovaOrdine(oid){
+  if(!_fattEOe(oid)) return (DB.get('ordini')||[]).find(x=>x.id===oid);
+  const oe = getOrdiniEvento().find(x=>x._id!=null && 'oe:'+x._id===String(oid));
+  return oe ? _fattOrdineDaEvento(oe) : undefined;
+}
+// Ordine evento da cui è nato un ordine: { id, oe, oid, idx } (idx = posizione della caparra nei pagamenti) oppure null
+function _fattEventoDi(oid){
+  const o = (DB.get('ordini')||[]).find(x=>String(x.id)===String(oid)); if(!o) return null;
+  const lista = getOrdiniEvento();
+  let oe = o.oeId ? lista.find(x=>String(x._id)===String(o.oeId)) : null;
+  if(!oe && !o.oeId) oe = lista.find(x=>{ if(!x.convertito || x._id==null) return false; const n=_oeOrdineConvertito(x); return !!n && String(n.id)===String(oid); });
+  const id = o.oeId || (oe && oe._id); if(!id) return null;
+  const pag = o.pagamenti||[];
+  let idx = pag.findIndex(p=>p.oeCaparra);
+  if(idx<0) idx = pag.findIndex(p=>p.nota===OE_NOTA_CAPARRA);
+  return { id:String(id), oe:oe||null, oid:String(oid), idx };
+}
+function _fattChiaveSuOrdine(key, ev){ return (key==='oe:'+ev.id+'#p0' && ev.idx>=0) ? ev.oid+'#p'+ev.idx : key; }
+// «Già fatta su Aruba»: segni dell'ordine + quelli messi sull'ordine evento da cui è nato
+function fattArubaDi(o){
+  const sue = o.fattureAruba||[];
+  if(o._evento) return sue;
+  const ev = _fattEventoDi(o.id);
+  return (ev && ev.oe && ev.oe.fattureAruba && ev.oe.fattureAruba.length)
+    ? sue.concat(ev.oe.fattureAruba.map(f=>Object.assign({}, f, { key:_fattChiaveSuOrdine(f.key, ev), daEvento:true }))) : sue;
+}
+// Modifica «mirata» di un ordine evento. Se il salvataggio ha unito le modifiche di un altro, controllo che la mia ci sia.
+async function _oeSalvaFattureAruba(oe, fn){
+  for(let t=0;t<3;t++){
+    oe.fattureAruba = fn(oe.fattureAruba||[]);
+    const voluto = JSON.stringify(oe.fattureAruba);
+    const r = await _oeInFila(oe, {});
+    if(!r.ok) return false;
+    if(JSON.stringify(r.oe.fattureAruba||[])===voluto) return true;
+    oe = r.oe;
+  }
+  return false;
+}
+function _fattOeAperto(){ const l=getOrdiniEvento(); return (_oeIdx!==null && l[_oeIdx]) || null; }
+// Salva i campi del form e ritorna l'ordine evento pronto (null = fermarsi)
+async function _fattOePronto(){
+  const oe = _fattOeAperto(); if(!oe) return null;
+  if(!_oeModificabile){ alert('Questo ordine evento è aperto in sola lettura: aspetta che si liberi, poi riprova.'); return null; }
+  if(oe.convertito){ alert('Questo ordine evento è già convertito: fai la fattura dall\'ordine.'); return null; }
+  _oeLeggiForm(oe);
+  if(!((parseFloat(oe.caparra)||0)>0)){ alert('Scrivi prima l\'importo della caparra versata.'); return null; }
+  const r = await _oeInFila(oe, {});
+  return (r.ok && r.oe && r.oe._id) ? r.oe : null;
+}
+window.fattOeCaparra = async function(){
+  const oe = await _fattOePronto(); if(!oe) return;
+  const o = _fattOrdineDaEvento(oe), p = o.pagamenti[0]; if(!p) return;
+  const oid = o.id, key = oid+'#p0';
+  // controlli PRIMA di chiedere la descrizione, così gli errori si vedono subito
+  let fatture; try{ fatture = await fattPerOrdine(oid); }catch(e){ alert('Errore lettura fatture: '+((e&&e.message)||e)); return; }
+  const comp = await fattCompletaProvincia(o);
+  if(comp.errore){ alert('Provincia: il comune «'+(oe.citta||'')+'» non mi basta per ricavarla.\n\nScrivi la sigla tra parentesi nel campo Paese / Città, per esempio «Livo (CO)».'); return; }
+  const chk = fattControlla(comp.o, fatture, p.importo, p.metodo, key);
+  if(chk.errore){ alert(chk.errore); return; }
+  const prod = (oe.prodotti||[]).map(x=>String(x||'').trim()).filter(x=>x && !/voucher|sconto|prezzo|omaggio|€/i.test(x)).join(', ');
+  const base = 'Acconto versato in fiera'+(p.data?' il '+p.data.split('-').reverse().join('/'):'')+' - ordine evento '+(oe.num||'');
+  const desc = prompt('Descrizione in fattura (puoi correggerla, massimo 200 caratteri):', fattSanifica(base+(prod?' - '+prod:'')).slice(0,200));
+  if(desc===null) return;
+  if(!desc.trim()){ alert('La descrizione non può essere vuota.'); return; }
+  await _fattAnteprima(oid, p.importo, p.metodo, desc.trim().slice(0,200), key);
+};
+window.fattOeSegnaAruba = async function(togli){
+  let oe;
+  if(togli){
+    oe = _fattOeAperto(); if(!oe) return;
+    if(!_oeModificabile){ alert('Questo ordine evento è aperto in sola lettura.'); return; }
+    if(!confirm('Togliere il segno «già fatta su Aruba» da questa caparra?')) return;
+    _oeLeggiForm(oe);
+  } else {
+    oe = await _fattOePronto(); if(!oe) return;
+  }
+  const key = 'oe:'+oe._id+'#p0';
+  let numero = '';
+  if(!togli){
+    numero = (prompt('Numero della fattura già emessa su Aruba per questa caparra di '+fmt(parseFloat(oe.caparra)||0)+' € (scrivilo com\'è su Aruba):','')||'').trim();
+    if(!numero) return;
+  }
+  const importo = parseFloat(oe.caparra)||0, il = new Date().toISOString().slice(0,10);
+  const ok = await _oeSalvaFattureAruba(oe, l=>{ const x=l.filter(f=>f.key!==key); if(!togli) x.push({ key, numero, importo, il }); return x; });
+  if(!ok) alert('Non sono riuscito a salvare il segno: riprova.');
+  renderFattCard('oe:'+oe._id);
+};
+// Card «Fattura della caparra» nel form dell'ordine evento
+async function _renderFattCardOe(oid){
+  const body = document.getElementById('fatt-card-body-oe'); if(!body || body.dataset.oid!==String(oid)) return;
+  let fatture;
+  try{ fatture = await fattPerOrdine(oid); }
+  catch(e){ body.innerHTML='<span style="color:var(--red)">Errore nel leggere le fatture: '+_esc((e&&e.message)||e)+'</span>'; return; }
+  const oe = getOrdiniEvento().find(x=>'oe:'+x._id===String(oid)); if(!oe || !body.isConnected) return;
+  window._fattXml = window._fattXml || {}; fatture.forEach(f=>{ if(f.xml) window._fattXml[String(f.id)] = f.xml; });
+  const key = oid+'#p0', valida = fatture.find(f=>f.stato!=='annullata' && f.pagamento_key===key), ar = (oe.fattureAruba||[]).find(f=>f.key===key);
+  const fatto = valida ? Number(valida.totale)||0 : ar ? Number(ar.importo)||0 : null, cap = parseFloat(oe.caparra)||0;
+  let azioni;
+  if(valida) azioni = '<span class="badge badge-green">✓ Caparra fatturata</span>';
+  else if(ar) azioni = '<span class="badge badge-green">✓ Fatta a mano su Aruba, n. '+_esc(ar.numero)+'</span>'+(oe.convertito?'':'<button class="btn btn-sm btn-ghost" title="Togli il segno «già fatta su Aruba»" onclick="fattOeSegnaAruba(true)">✕</button>');
+  else if(oe.convertito) azioni = '<span style="color:var(--ink3)">Già convertito: la fattura si fa dall\'ordine.</span>';
+  else azioni = '<button class="btn btn-primary" onclick="fattOeCaparra()">🧾 Fattura la caparra</button><button class="btn" title="Hai già fatto la fattura a mano su Aruba: la segno, così il gestionale non la rifà" onclick="fattOeSegnaAruba()">Già fatta su Aruba</button>';
+  body.innerHTML = (fatture.length?fatture.map(f=>_fattRigaHtml(f, oid)).join(''):'')
+    + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:'+(fatture.length?8:0)+'px">'+azioni+'</div>'
+    + (fatto!==null && Math.abs(fatto-cap)>0.005 ? '<div style="margin-top:8px;font-size:12px;color:var(--red)">⚠ Hai fatturato '+fmt(fatto)+' €, ma ora la caparra scritta qui è '+fmt(cap)+' €.</div>' : '')
+    + ((valida||ar)?'':'<div style="font-size:11.5px;color:var(--ink3);margin-top:8px;line-height:1.45">L\'ordine evento resta «Da convertire». Quando lo converti, la caparra risulta già fatturata anche nell\'ordine.</div>');
+  _oeRiapplica();
+}
+// Lista ordini evento: quali caparre sono già fatturate
+let _oeFattMappa = null;   // id ordine evento → numero fattura
+function _oeFattNumero(oe){
+  if(!oe || oe._id==null) return '';
+  const ar = (oe.fattureAruba||[]).find(f=>f.key==='oe:'+oe._id+'#p0');
+  return (_oeFattMappa && _oeFattMappa[String(oe._id)]) || (ar ? ar.numero : '');
+}
+async function _oeSegnaFatture(){
+  try{
+    const { data, error } = await sb.from('botti_fatture').select('numero_completo,stato,pagamento_key').like('pagamento_key','oe:%').limit(1000);
+    if(error) throw error;
+    const m = {};
+    (data||[]).forEach(f=>{ if(f.stato!=='annullata') m[String(f.pagamento_key).slice(3).split('#')[0]] = f.numero_completo; });
+    _oeFattMappa = m;
+  }catch(e){ console.warn('Fatture degli ordini evento non lette:', (e&&e.message)||e); return; }
+  const lista = getOrdiniEvento();
+  document.querySelectorAll('[data-oefatt]').forEach(el=>{
+    const oe = lista.find(x=>String(x._id)===el.dataset.oefatt), n = _oeFattNumero(oe);
+    el.innerHTML = n ? '<span class="badge badge-green" style="font-size:10px" title="Caparra già fatturata">🧾 '+_esc(n)+'</span>' : '';
+    const riga = el.closest('.oe-row'); if(riga && oe) riga.dataset.dafatt = _oeDaFatturare(oe) ? '1' : '0';
+  });
+  if(document.getElementById('oe-tbody')) filtraOrdiniEvento();
+}
+function _oeDaFatturare(oe){ return !oe.convertito && (parseFloat(oe.caparra)||0)>0 && !_oeFattNumero(oe); }
 
 function generaXmlFattura(dati, numerazione){
   const C = FATT_CONFIG, cli = dati.cliente;
@@ -2372,8 +2536,20 @@ window.fattPdf = function(fid){
 // dell'estratto conto (finId), i soldi sono arrivati in banca → BONIFICO. Un metodo scritto non si tocca.
 function fattMetodoPag(p){ return (p && p.metodo) || (p && p.finId ? 'BONIFICO' : ''); }
 
+function _fattRigaHtml(f, oid){
+  const ann = f.stato==='annullata';
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0;border-bottom:1px dashed var(--border)${ann?';opacity:.55':''}">
+    <b style="font-family:var(--mono)${ann?';text-decoration:line-through':''}">${_esc(f.numero_completo||f.numero+'/BM')}</b>
+    <span style="font-size:11px;color:var(--ink3)">${_esc(f.data||'')}</span>
+    <span style="font-family:var(--mono)">${fmt(f.totale)} €</span>
+    <span style="font-size:10px;color:var(--ink3)">${ann?'non caricata su Aruba':_esc(f.stato||'')}</span>
+    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${ann?'':`<button class="btn btn-sm" title="Copia di cortesia stampabile, letta dal file XML" onclick="fattPdf('${_esc(String(f.id))}')">📄 PDF</button><button class="btn btn-sm" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))}, ${Number(f.numero)||0}, ${Number(f.anno)||0})'>↓ riscarica XML</button>`}${f.stato==='generata'?`<button class="btn btn-sm btn-ghost" title="Solo se NON hai caricato questo XML su Aruba: la fattura viene segnata come non usata e il numero torna libero" onclick="fattAnnullaGenerata('${oid}','${_esc(String(f.id))}')">✕ non caricata</button>`:''}</span>
+  </div>`;
+}
+
 // ── Card nel form ordine ──
 window.renderFattCard = async function(oid){
+  if(_fattEOe(oid)) return _renderFattCardOe(oid);
   const body=document.getElementById('fatt-card-body'); if(!body) return;
   const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o){ body.textContent='Ordine non trovato.'; return; }
   let fatture=[];
@@ -2381,21 +2557,12 @@ window.renderFattCard = async function(oid){
   catch(e){ body.innerHTML='<span style="color:var(--red)">Errore nel leggere le fatture: '+_esc((e&&e.message)||e)+'</span>'; return; }
   const valide = fatture.filter(f=>f.stato!=='annullata');
   window._fattXml = window._fattXml || {}; fatture.forEach(f=>{ if(f.xml) window._fattXml[String(f.id)] = f.xml; });
-  const aruba = o.fattureAruba||[];
+  const aruba = fattArubaDi(o);
   const chiaviFatturate = new Set(valide.map(f=>f.pagamento_key).filter(Boolean));
   const arubaPerChiave = new Map(aruba.map(f=>[f.key,f]));
   const totFatturato = valide.reduce((s,f)=>s+(Number(f.totale)||0),0) + aruba.reduce((s,f)=>s+(Number(f.importo)||0),0);
   const pag = o.pagamenti||[];
-  const righeFat = fatture.length ? fatture.map(f=>{
-    const ann = f.stato==='annullata';
-    return `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0;border-bottom:1px dashed var(--border)${ann?';opacity:.55':''}">
-      <b style="font-family:var(--mono)${ann?';text-decoration:line-through':''}">${_esc(f.numero_completo||f.numero+'/BM')}</b>
-      <span style="font-size:11px;color:var(--ink3)">${_esc(f.data||'')}</span>
-      <span style="font-family:var(--mono)">${fmt(f.totale)} €</span>
-      <span style="font-size:10px;color:var(--ink3)">${ann?'non caricata su Aruba':_esc(f.stato||'')}</span>
-      <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${ann?'':`<button class="btn btn-sm" title="Copia di cortesia stampabile, letta dal file XML" onclick="fattPdf('${_esc(String(f.id))}')">📄 PDF</button><button class="btn btn-sm" onclick='fattScaricaXml(${JSON.stringify(String(f.xml||""))}, ${Number(f.numero)||0}, ${Number(f.anno)||0})'>↓ riscarica XML</button>`}${f.stato==='generata'?`<button class="btn btn-sm btn-ghost" title="Solo se NON hai caricato questo XML su Aruba: la fattura viene segnata come non usata e il numero torna libero" onclick="fattAnnullaGenerata('${oid}','${_esc(String(f.id))}')">✕ non caricata</button>`:''}</span>
-    </div>`;
-  }).join('') : '<div style="color:var(--ink3)">Nessuna fattura generata dal gestionale per questo ordine.</div>';
+  const righeFat = fatture.length ? fatture.map(f=>_fattRigaHtml(f, oid)).join('') : '<div style="color:var(--ink3)">Nessuna fattura generata dal gestionale per questo ordine.</div>';
   const righePag = pag.map((p,idx)=>{
     const key = oid+'#p'+idx;
     const ar = arubaPerChiave.get(key);
@@ -2425,7 +2592,11 @@ window.fattSegnaAruba = async function(oid, idx, togli){
   const p=(o.pagamenti||[])[idx]; if(!p){ alert('Pagamento non trovato: salva prima l\'ordine.'); return; }
   const key = oid+'#p'+idx;
   let numero = '';
-  if(togli){ if(!confirm('Togliere il segno «già fatta su Aruba» da questo pagamento?')) return; }
+  if(togli){
+    const ar = fattArubaDi(o).find(f=>f.key===key);
+    if(ar && ar.daEvento){ alert('Questo segno (n. '+ar.numero+') è stato messo sull\'ordine evento prima della conversione: da qui non si toglie.'); return; }
+    if(!confirm('Togliere il segno «già fatta su Aruba» da questo pagamento?')) return;
+  }
   else{
     numero = (prompt('Numero della fattura già emessa su Aruba per questo pagamento di '+fmt(p.importo||0)+' € (scrivilo com\'è su Aruba):','')||'').trim();
     if(!numero) return;
@@ -2456,7 +2627,7 @@ window.fattAnnullaGenerata = async function(oid, fid){
 function fattControlla(o, fatture, lordo, metodo, pagamentoKey){
   const cli = fattClienteDaOrdine(o);
   const valide = (fatture||[]).filter(f=>f.stato!=='annullata');
-  const aruba = o.fattureAruba||[];
+  const aruba = fattArubaDi(o);
   if(!(lordo>0)) return {errore:'Importo non valido.'};
   if(!cli.codiceFiscale && !cli.partitaIva) return {errore:'Manca il Codice Fiscale / P.IVA del cliente: compilalo nel form e salva l\'ordine.'};
   if(cli.codiceFiscale && !fattCfValido(cli.codiceFiscale)) return {errore:'Il codice fiscale del cliente «'+cli.codiceFiscale+'» non è valido: quasi certamente c\'è un errore di battitura, e lo SDI scarterebbe la fattura.\n\nCorreggilo nell\'ordine e salva.'};
@@ -2476,7 +2647,7 @@ function fattControlla(o, fatture, lordo, metodo, pagamentoKey){
 
 let _fattPend = null;   // dati in attesa di conferma (numero → anteprima → conferma)
 async function _fattAnteprima(oid, lordo, metodo, descrizione, pagamentoKey){
-  const o=(DB.get('ordini')||[]).find(x=>x.id===oid); if(!o) return;
+  const o=_fattTrovaOrdine(oid); if(!o) return;
   let fatture=[]; try{ fatture=await fattPerOrdine(oid); }catch(e){ alert('Errore lettura fatture: '+((e&&e.message)||e)); return; }
   const comp = await fattCompletaProvincia(o);
   if(comp.errore){ alert(comp.errore); return; }
@@ -2555,7 +2726,7 @@ window.fattConferma = async function(){
     const riga = {
       anno:p.anno, numero:p.numero, numero_completo:p.numeroDoc, data:p.gen.dataDoc,
       tipo:p.pagamentoKey?'pagamento':'libera', tipo_documento:'TD01', metodo_pagamento:p.metodo,
-      ordine_id:p.oid, cliente:p.cliente.denominazione,
+      ordine_id:_fattEOe(p.oid)?null:p.oid, cliente:p.cliente.denominazione,
       imponibile:p.gen.imponibile, imposta:p.gen.imposta, totale:p.gen.totale,
       xml:p.gen.xml, stato:'generata', pagamento_key:p.pagamentoKey||null,
     };
@@ -6001,6 +6172,12 @@ function salvaOrdine() {
     dati.motivoDuplicaId = window._duplicaMeta.motivoDuplicaId;
     dati.motivoDuplicazione = window._duplicaMeta.motivoDuplicazione;
     dati.categoriaDuplicazione = window._duplicaMeta.categoriaDuplicazione;
+  }
+
+  // v3.89: da quale ordine evento nasce (serve a ritrovare la fattura della caparra già fatta)
+  if(!_editId && window._oeConversioneNum) {
+    const _evOrig = getOrdiniEvento().find(x => x.num === window._oeConversioneNum);
+    if(_evOrig && _evOrig._id != null) dati.oeId = _evOrig._id;
   }
 
   let ordineToccato;
@@ -13072,6 +13249,7 @@ function renderOrdiniEvento() {
       <option value="">Tutti gli stati</option>
       <option value="da_convertire" ${_oeFiltri.stato==='da_convertire'?'selected':''}>Da convertire</option>
       <option value="convertito" ${_oeFiltri.stato==='convertito'?'selected':''}>Convertiti</option>
+      <option value="da_fatturare" ${_oeFiltri.stato==='da_fatturare'?'selected':''}>🧾 Caparra da fatturare</option>
       <option value="espo" ${_oeFiltri.stato==='espo'?'selected':''}>🏷 Venduti da esposizione</option>
     </select>
     <select id="oe-filter-canale" onchange="filtraOrdiniEvento()" style="max-width:200px">
@@ -13101,6 +13279,7 @@ function renderOrdiniEvento() {
     </tr></tfoot>
   </table></div></div>`;
   filtraOrdiniEvento();   // riapplica i filtri salvati (aggiorna anche i totali)
+  _oeSegnaFatture();      // v3.89: caparre già fatturate
 }
 
 // Totali della tabella Ordini Evento: sommano SOLO le righe visibili (filtri attivi)
@@ -13141,14 +13320,14 @@ function buildOeRows(listaIdx) {
       data-search="${(o.num+' '+o.ragioneSociale+' '+o.canale).toLowerCase()}"
       data-stato="${o.convertito?'convertito':'da_convertire'}"
       data-canale="${_esc(o.canale||'')}"
-      data-espo="${o.espo?'1':'0'}"
+      data-espo="${o.espo?'1':'0'}" data-dafatt="${_oeDaFatturare(o)?'1':'0'}"
       data-totale="${parseFloat(o.totale)||0}" data-caparra="${parseFloat(o.caparra)||0}">
       <td class="text-mono text-sm">${o.num||i+1}</td>
       <td><span class="badge badge-accent" style="font-size:11px">${o.canale||'—'}</span></td>
       <td>${o.ragioneSociale||'—'}</td>
       <td class="text-mono text-sm">${o.data||'—'}</td>
       <td class="text-mono">${o.totale?o.totale+' €':'—'}</td>
-      <td class="text-mono">${o.caparra?o.caparra+' €':'—'}</td>
+      <td class="text-mono">${o.caparra?o.caparra+' €':'—'} <span data-oefatt="${_esc(String(o._id||''))}">${_oeFattNumero(o)?'<span class="badge badge-green" style="font-size:10px" title="Caparra già fatturata">🧾 '+_esc(_oeFattNumero(o))+'</span>':''}</span></td>
       <td class="text-mono" style="color:${saldo>0?'var(--red)':'var(--green)'}">${saldo>0?saldo.toLocaleString('it-IT')+' €':'✓'}</td>
       <td>${(function(){ const b=_oeBloccoAltrui(o); return b?'<span class="badge badge-gray" style="font-size:10px" title="Aperto in modifica">🔒 '+_esc(b.nome||'')+'</span> ':''; })()}${o.espo?'<span class="badge badge-purple" style="font-size:10px" title="Venduto dall\'esposizione">🏷 ESPO</span> ':''}${statoBadge}</td>
       <td style="display:flex;gap:4px">
@@ -13170,7 +13349,7 @@ function filtraOrdiniEvento() {
   const q = qRaw.toLowerCase();
   document.querySelectorAll('.oe-row').forEach(row=>{
     const searchMatch = !q || row.dataset.search.includes(q);
-    const statoMatch  = !stato || (stato==='espo' ? row.dataset.espo==='1' : row.dataset.stato === stato);
+    const statoMatch  = !stato || (stato==='espo' ? row.dataset.espo==='1' : stato==='da_fatturare' ? row.dataset.dafatt==='1' : row.dataset.stato === stato);
     const canaleMatch = !canale || (row.dataset.canale||'') === canale;
     row.style.display = (searchMatch && statoMatch && canaleMatch) ? '' : 'none';
   });
@@ -13254,6 +13433,14 @@ async function deleteOrdineEvento(i) {
     const r = await _oeLeggiCloud(oe._id);
     const b = r.letto && r.oe ? _oeBloccoAltrui(r.oe) : null;
     if (b) { alert((b.nome || 'Qualcun altro') + ' sta modificando questo ordine evento adesso: non lo elimino.\nRiprova quando l\'ha chiuso.'); return; }
+  }
+  if (oe._id) {   // v3.89: con una fattura emessa non si elimina (si perderebbe il legame con la caparra)
+    let num = ((oe.fattureAruba||[])[0]||{}).numero || '';
+    if (!num) {
+      try { const v = (await _fattPerEvento(oe._id)).find(f=>f.stato!=='annullata'); if (v) num = v.numero_completo; }
+      catch (e) { alert('Non riesco a controllare se la caparra è già stata fatturata: non elimino. Controlla la connessione e riprova.'); return; }
+    }
+    if (num) { alert('Per la caparra di questo ordine evento c\'è già la fattura '+num+': non lo elimino.'); return; }
   }
   if(!confirm('Eliminare questo ordine evento?')) return;
   // Cancello prima dal cloud (se ha già un id); se fallisce, non rimuovo dallo schermo
@@ -13417,7 +13604,7 @@ async function convertiInOrdine(i) {
   _righe = [{ prodotto:'', prodottoNome:'', accessori:[], note: noteConversione, fuoriStandard:false, colore:'', incisioni:'', _accSel:{} }];
   window._pagamenti = [];
   if(oe.caparra && parseFloat(oe.caparra)>0) {
-    window._pagamenti = [{ data: oe.data||new Date().toISOString().slice(0,10), importo: parseFloat(oe.caparra)||0, nota: 'Caparra versata in fiera', metodo: oe.metodoCaparra||'' }];
+    window._pagamenti = [{ data: oe.data||new Date().toISOString().slice(0,10), importo: parseFloat(oe.caparra)||0, nota: OE_NOTA_CAPARRA, metodo: oe.metodoCaparra||'', oeCaparra: true }];
   }
 
   // Costruisco un OGGETTO ORDINE pre-compilato coi dati dell'evento,
@@ -13570,12 +13757,14 @@ function renderFormOrdineEvento(o, i) {
       <span>🏷 <b>Venduto dall'esposizione</b> <span style="color:var(--ink3)">— il cliente ha comprato un prodotto già esposto in fiera: alla conversione l'ordine nasce <b>Completato</b> (evaso, non entra in produzione).</span></span>
     </label>
   </div>
+  ${o._id?`<div class="card"><div class="form-section-title">Fattura della caparra</div><div id="fatt-card-body-oe" data-oid="oe:${_esc(String(o._id))}" style="font-size:13px;color:var(--ink3)">Caricamento fatture…</div></div>`:''}
   <div style="display:flex;gap:10px;justify-content:flex-end;margin-bottom:28px">
     <button class="btn btn-danger" onclick="deleteOrdineEvento(${i});nav('ordini-evento',null)">Elimina</button>
     <button class="btn" onclick="renderOrdiniEvento();document.getElementById('topbar-title').textContent='Ordini Evento'">Annulla</button>
     <button class="btn btn-primary" onclick="salvaOrdineEvento()">Salva ordine</button>
   </div>`;
   aggiornaOeSaldo();
+  if (o._id) renderFattCard('oe:'+o._id);   // v3.89
 }
 
 function aggiornaOeSaldo() {
