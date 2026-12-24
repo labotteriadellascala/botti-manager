@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini evento: fattura della caparra senza convertire l'ordine">v3.89 — 24/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Ordini evento: filtro per metodo della caparra (POS, contanti, bonifico)">v3.90 — 24/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.89';
+window.APP_VERSION = '3.90';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -13204,7 +13204,7 @@ function _oeLeggiForm(o) {
 
 // Filtri della lista Ordini Evento: tenuti in memoria e riapplicati a ogni
 // re-render (uscita da un ordine, conversione, auto-refresh), come nel Piano di produzione.
-let _oeFiltri = { q:'', stato:'', canale:'' };
+let _oeFiltri = { q:'', stato:'', canale:'', metodo:'' };
 
 function renderOrdiniEvento() {
   if (_oeTenuto) { const v = _oeTenuto.oe; _oeTenuto = null; _oeRilascia(v); }   // v3.65: lascio libero l'ordine che avevo aperto
@@ -13256,6 +13256,9 @@ function renderOrdiniEvento() {
       <option value="">Tutti i canali/eventi</option>
       ${[...new Set(list.map(o=>o.canale).filter(Boolean))].sort().map(cn=>`<option value="${cn}" ${cn===_oeFiltri.canale?'selected':''}>${cn}</option>`).join('')}
     </select>
+    <select id="oe-filter-metodo" onchange="filtraOrdiniEvento()" style="max-width:190px" title="Come è stata versata la caparra">
+      ${[['','Caparra: tutti i metodi'],['POS','Caparra con POS'],['CONTANTI','Caparra in contanti'],['BONIFICO','Caparra con bonifico'],['?','Caparra senza metodo']].map(([v,t])=>`<option value="${v}" ${v===_oeFiltri.metodo?'selected':''}>${t}</option>`).join('')}
+    </select>
   </div>
   <div class="card" style="padding:0"><div class="table-wrap"><table>
     <thead><tr>
@@ -13291,7 +13294,7 @@ function aggiornaTotaliOe() {
   });
   const f = v => v.toLocaleString('it-IT') + ' €';
   const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=v; };
-  set('oe-tot-n', '('+n+' ordini'+((document.getElementById('oe-search')||{}).value||(document.getElementById('oe-filter-stato')||{}).value||(document.getElementById('oe-filter-canale')||{}).value?' · filtro attivo':'')+')');
+  set('oe-tot-n', '('+n+' ordini'+((document.getElementById('oe-search')||{}).value||(document.getElementById('oe-filter-stato')||{}).value||(document.getElementById('oe-filter-canale')||{}).value||(document.getElementById('oe-filter-metodo')||{}).value?' · filtro attivo':'')+')');
   set('oe-tot-tot', f(tot)); set('oe-tot-cap', f(cap)); set('oe-tot-saldo', f(tot-cap));
 }
 
@@ -13320,14 +13323,14 @@ function buildOeRows(listaIdx) {
       data-search="${(o.num+' '+o.ragioneSociale+' '+o.canale).toLowerCase()}"
       data-stato="${o.convertito?'convertito':'da_convertire'}"
       data-canale="${_esc(o.canale||'')}"
-      data-espo="${o.espo?'1':'0'}" data-dafatt="${_oeDaFatturare(o)?'1':'0'}"
+      data-espo="${o.espo?'1':'0'}" data-dafatt="${_oeDaFatturare(o)?'1':'0'}" data-metodo="${(parseFloat(o.caparra)||0)>0?_esc(o.metodoCaparra||'?'):''}"
       data-totale="${parseFloat(o.totale)||0}" data-caparra="${parseFloat(o.caparra)||0}">
       <td class="text-mono text-sm">${o.num||i+1}</td>
       <td><span class="badge badge-accent" style="font-size:11px">${o.canale||'—'}</span></td>
       <td>${o.ragioneSociale||'—'}</td>
       <td class="text-mono text-sm">${o.data||'—'}</td>
       <td class="text-mono">${o.totale?o.totale+' €':'—'}</td>
-      <td class="text-mono">${o.caparra?o.caparra+' €':'—'} <span data-oefatt="${_esc(String(o._id||''))}">${_oeFattNumero(o)?'<span class="badge badge-green" style="font-size:10px" title="Caparra già fatturata">🧾 '+_esc(_oeFattNumero(o))+'</span>':''}</span></td>
+      <td class="text-mono">${o.caparra?o.caparra+' €':'—'}${(parseFloat(o.caparra)||0)>0?'<div style="font-size:10px;color:'+(o.metodoCaparra?'var(--ink3)':'var(--red)')+'">'+_esc(o.metodoCaparra||'metodo?')+'</div>':''} <span data-oefatt="${_esc(String(o._id||''))}">${_oeFattNumero(o)?'<span class="badge badge-green" style="font-size:10px" title="Caparra già fatturata">🧾 '+_esc(_oeFattNumero(o))+'</span>':''}</span></td>
       <td class="text-mono" style="color:${saldo>0?'var(--red)':'var(--green)'}">${saldo>0?saldo.toLocaleString('it-IT')+' €':'✓'}</td>
       <td>${(function(){ const b=_oeBloccoAltrui(o); return b?'<span class="badge badge-gray" style="font-size:10px" title="Aperto in modifica">🔒 '+_esc(b.nome||'')+'</span> ':''; })()}${o.espo?'<span class="badge badge-purple" style="font-size:10px" title="Venduto dall\'esposizione">🏷 ESPO</span> ':''}${statoBadge}</td>
       <td style="display:flex;gap:4px">
@@ -13345,13 +13348,15 @@ function filtraOrdiniEvento() {
   const qRaw = (document.getElementById('oe-search')||{}).value||'';
   const stato = (document.getElementById('oe-filter-stato')||{}).value||'';
   const canale = (document.getElementById('oe-filter-canale')||{}).value||'';
-  _oeFiltri = { q:qRaw, stato:stato, canale:canale };   // memorizza per il prossimo render
+  const metodo = (document.getElementById('oe-filter-metodo')||{}).value||'';
+  _oeFiltri = { q:qRaw, stato:stato, canale:canale, metodo:metodo };   // memorizza per il prossimo render
   const q = qRaw.toLowerCase();
   document.querySelectorAll('.oe-row').forEach(row=>{
     const searchMatch = !q || row.dataset.search.includes(q);
     const statoMatch  = !stato || (stato==='espo' ? row.dataset.espo==='1' : stato==='da_fatturare' ? row.dataset.dafatt==='1' : row.dataset.stato === stato);
     const canaleMatch = !canale || (row.dataset.canale||'') === canale;
-    row.style.display = (searchMatch && statoMatch && canaleMatch) ? '' : 'none';
+    const metodoMatch = !metodo || row.dataset.metodo === metodo;   // v3.90
+    row.style.display = (searchMatch && statoMatch && canaleMatch && metodoMatch) ? '' : 'none';
   });
   aggiornaTotaliOe();
 }
