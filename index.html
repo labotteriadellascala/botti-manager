@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: payout SumUp/Stripe sempre al lordo, con correzione di quelli collegati al netto">v3.91 — 24/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Import: importi e descrizioni giusti anche nei file separati da virgole, con sostituzione delle righe sbagliate">v3.92 — 24/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.91';
+window.APP_VERSION = '3.92';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -15589,7 +15589,7 @@ function renderResoconto(){
    </table></div></div>`;
 }
 /* ───────────── IMPORTAZIONE MASSIVA ───────────── */
-let IMP_ROWS=[], IMP_HEADER=false, IMP_CARTA=false;
+let IMP_ROWS=[], IMP_HEADER=false, IMP_CARTA=false, IMP_VECCHIE=null;   // IMP_VECCHIE: le stesse righe lette come faceva la v3.91
 // 1° giorno del mese successivo a una data yyyy-mm-dd (addebito carta di credito)
 function _finPrimoMeseSucc(data){
   const y=+String(data).slice(0,4), m=+String(data).slice(5,7);
@@ -15612,7 +15612,20 @@ function pd(x){ if(x==null) return ''; let t=String(x).trim(); let m;
   if(m=t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/)){ let y=m[3]; if(y.length===2) y='20'+y; return y+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'); }
   return '';
 }
-function splitLine(line, d){ return line.split(d).map(c=>c.trim().replace(/^"|"$/g,'')); }
+function _splitVecchio(line, d){ return line.split(d).map(c=>c.trim().replace(/^"|"$/g,'')); }   // fino alla v3.91: serve solo a riconoscere le righe importate male
+// v3.92: rispetta le virgolette. "+490,23" in un file separato da virgole è UN valore, non due.
+function splitLine(line, d){
+  const out=[]; let c='', q=false, i=0;
+  for(; i<line.length; i++){
+    const ch=line[i];
+    if(q){ if(ch==='"'){ if(line[i+1]==='"'){ c+='"'; i++; } else q=false; } else c+=ch; }
+    else if(ch==='"' && !c.trim()){ q=true; c=''; }
+    else if(ch===d){ out.push(c.trim()); c=''; }
+    else c+=ch;
+  }
+  if(q) return _splitVecchio(line, d);   // virgoletta mai chiusa: come prima
+  out.push(c.trim()); return out;
+}
 function isSaldoRow(r){ return r.some(c=>/^saldo\s+(iniziale|finale|contabile|disponibile|precedente|al )/i.test(String(c||'').trim())); }
 window.finToggleImport = function(show){
   const p=document.getElementById('fin-import'); if(!p) return;
@@ -15622,7 +15635,9 @@ window.finToggleImport = function(show){
 document.addEventListener('change', function(e){
   if(e.target && e.target.id==='fi-file'){
     const f=e.target.files[0]; if(!f) return;
-    const r=new FileReader(); r.onload=()=>{ document.getElementById('fi-text').value=r.result; finParse(); }; r.readAsText(f);
+    const r=new FileReader(); r.onload=()=>{
+      if(/^(PK\x03\x04|\uFFFD\uFFFD\x11)/.test(String(r.result||''))){ e.target.value=''; alert('Questo è un file Excel, anche se il nome finisce con .csv: qui non si legge.\n\nAprilo con Excel, copia tutte le righe (intestazione compresa) e incollale nel riquadro.'); return; }
+      document.getElementById('fi-text').value=r.result; finParse(); }; r.readAsText(f);
   }
 });
 window.finParse = function(){
@@ -15633,10 +15648,19 @@ window.finParse = function(){
   const cand=[['\t',(first.match(/\t/g)||[]).length],[';',(first.match(/;/g)||[]).length],[',',(first.match(/,/g)||[]).length]];
   cand.sort((a,b)=>b[1]-a[1]); const delim=cand[0][1]>0?cand[0][0]:'\t';
   IMP_ROWS=lines.map(l=>splitLine(l,delim));
+  IMP_VECCHIE = delim===',' ? lines.map(l=>_splitVecchio(l,delim)) : null;
   const nCol=Math.max(...IMP_ROWS.map(r=>r.length));
   // intestazione? prima riga senza numeri e senza data valida
   const r0=IMP_ROWS[0];
   IMP_HEADER = r0.every(c=>!isFinite(pn(c)) && !pd(c));
+  // v3.92: più valori che colonne = importi con la virgola non protetti: meglio fermarsi che importare cifre sbagliate
+  if(IMP_HEADER && delim===','){
+    const storte = IMP_ROWS.slice(1).filter(r=>r.slice(r0.length).some(c=>c!=='')).length;
+    if(storte){
+      ['fi-map','fi-go'].forEach(i=>{ document.getElementById(i).style.display='none'; }); document.getElementById('fi-preview').innerHTML='';
+      alert('In '+storte+(storte===1?' riga ci sono':' righe ci sono')+' più valori che colonne: il file usa la virgola sia per separare le colonne sia per i decimali, e gli importi uscirebbero sbagliati.\n\nNon importo niente. Apri il file con Excel, copia le righe e incollale qui.'); return;
+    }
+  }
   // Estratto conto carta di credito? Riconosco l'intestazione tipica ("DATA OPERAZIONE" +
   // "DATA REGISTRAZIONE") dei CSV carta scaricati dall'homebanking.
   IMP_CARTA = IMP_HEADER && r0.some(c=>/data\s*operazione/i.test(c)) && r0.some(c=>/data\s*registrazione/i.test(c));
@@ -15741,6 +15765,15 @@ function impMapped(){
   });
   return out;
 }
+// v3.92: righe di QUESTO file già entrate nel Registro con importo e descrizione sbagliati (lettura fino alla v3.91)
+function _impSbagliate(){
+  if(!IMP_VECCHIE) return { togli:[], resta:[] };
+  const giuste=new Set(impMapped().map(_finDupKey)), tieni=IMP_ROWS;
+  let chiavi; try{ IMP_ROWS=IMP_VECCHIE; chiavi=new Set(impMapped().map(_finDupKey).filter(k=>!giuste.has(k))); } finally { IMP_ROWS=tieni; }
+  const tr=load().filter(m=>chiavi.has(_finDupKey(m)));
+  const libera=m=>m.daVerif && !m.ordineId && !(m.ordini&&m.ordini.length) && !m.amazonOrdine;
+  return { togli:tr.filter(libera), resta:tr.filter(m=>!libera(m)) };
+}
 window.finPreview = function(){
   const rows=impMapped(); const box=document.getElementById('fi-preview');
   const go=document.getElementById('fi-go');
@@ -15756,12 +15789,19 @@ window.finPreview = function(){
   const gia = new Set(load().map(_finDupKey));
   const nGia = rows.filter(r=>gia.has(_finDupKey(r))).length, nNuove = rows.length-nGia;
   if(nGia) box.insertAdjacentHTML('beforeend',`<div style="font-size:12px;color:var(--ink2);margin-top:6px">${nGia} ${nGia===1?'riga è già':'righe sono già'} nel Registro (stessa data, importo e causale): ${nGia===1?'verrà saltata':'verranno saltate'}.</div>`);
-  if(!nNuove){ go.style.display=''; go.innerHTML='<div style="font-size:12px;color:var(--ink2)">Niente da importare: tutte le righe sono già nel Registro.</div>'; return; }
-  go.style.display=''; go.innerHTML=`<button class="btn btn-primary btn-sm" onclick="finDoImport()">Importa ${nNuove} righe</button>`;
+  const sb = _impSbagliate(), nSb = sb.togli.length;
+  if(nSb) box.insertAdjacentHTML('beforeend',`<div class="alert alert-amber" style="display:block;padding:6px 10px;margin-top:6px;font-size:12px"><b>${nSb} ${nSb===1?'riga di questo file era già entrata':'righe di questo file erano già entrate'} con importo e descrizione sbagliati</b>: ${nSb===1?'verrà tolta e sostituita':'verranno tolte e sostituite'} con quelle giuste.</div>`);
+  if(sb.resta.length) box.insertAdjacentHTML('beforeend',`<div style="font-size:12px;color:var(--red);margin-top:6px">⚠ Queste sono sbagliate ma già verificate o collegate a un ordine: non le tolgo io, sistemale a mano.<br>${sb.resta.map(m=>fmtDate(m.data)+' · '+eurF(m.lordo)+' · '+esc(m.descrizione)+(m.ordineRif?' · '+esc(m.ordineRif):'')).join('<br>')}</div>`);
+  if(!nNuove && !nSb){ go.style.display=''; go.innerHTML='<div style="font-size:12px;color:var(--ink2)">Niente da importare: tutte le righe sono già nel Registro.</div>'; return; }
+  go.style.display=''; go.innerHTML=`<button class="btn btn-primary btn-sm" onclick="this.disabled=true;finDoImport()">${nSb?'Sostituisci '+nSb+' righe sbagliate e importa '+nNuove:'Importa '+nNuove+' righe'}</button>`;
 };
-window.finDoImport = function(){
-  const rows=impMapped(); if(!rows.length) return;
-  const arr=load();
+window.finDoImport = async function(){
+  let rows=impMapped(); if(!rows.length) return;
+  await caricaFinanzeDaCloud();   // il Registro si salva tutto insieme: lo rileggo prima di scrivere
+  if(REGOLE_ERR){ alert('Non riesco a leggere il Registro dal cloud: non ho importato niente. Controlla la connessione e riprova.'); finPreview(); return; }
+  rows=impMapped();
+  const via=new Set(_impSbagliate().togli.map(m=>m.id));
+  const arr=load().filter(m=>!via.has(m.id));
   const existing = new Set(arr.map(_finDupKey));   // controlla i duplicati su Entrate E Uscite (prima solo Uscite)
   const batch = new Set();
   let added=0, dup=0, saltate=0;
@@ -15787,7 +15827,7 @@ window.finDoImport = function(){
   renderTable(); renderResoconto();
   const saldoN = impDataRows().filter(isSaldoRow).length;
   const nCarta = rows.filter(r=>r.carta).length;
-  alert('Importate '+added+' righe (in giallo, da verificare)'+(saltate?(' · '+saltate+' già presenti nel Registro: non importate'):'')+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
+  alert('Importate '+added+' righe (in giallo, da verificare)'+(via.size?(' · '+via.size+' righe sbagliate tolte'):'')+(saltate?(' · '+saltate+' già presenti nel Registro: non importate'):'')+(nCarta?(' · '+nCarta+' 💳 carta di credito (addebito al 1° del mese successivo)'):'')+(dup?(' · '+dup+' righe segnalate in BLU come possibili duplicati'):'')+(saldoN?(' · '+saldoN+' righe di saldo ignorate'):'')+'.');
 };
 // ─── REGOLE D'IMPORTAZIONE (v3.84) ───────────────────────────────────────────
 // Andrea si crea da solo le regole: «se la riga dell'estratto conto contiene X → categoria
