@@ -350,6 +350,9 @@ textarea { resize: vertical; min-height: 70px; }
 .lst-root .tab{padding:10px 20px;font-size:13px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .15s;font-weight:500}
 .lst-root .tab:hover{color:var(--cream)}
 .lst-root .tab.active{color:var(--gold2);border-bottom-color:var(--gold)}
+#fin-root .tabs{overflow-x:auto;scrollbar-width:none}
+#fin-root .tabs .tab{white-space:nowrap;flex:0 0 auto}
+@media(max-width:480px){#fin-root .tabs{gap:0;justify-content:space-between}#fin-root .tabs .tab{padding-left:7px;padding-right:7px;font-size:12.5px}}
 #fin-root .tabs, #of-root .tabs{display:flex;gap:4px;margin-bottom:18px;border-bottom:1px solid var(--border2)}
 #fin-root .tab, #of-root .tab{padding:9px 20px;font-size:14px;cursor:pointer;color:var(--ink3);border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .15s;font-weight:600}
 #fin-root .tab:hover, #of-root .tab:hover{color:var(--ink)}
@@ -588,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro → Resoconto: file con i dati per l'analisi trimestrale">v3.94 — 26/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: scheda Autofatture, dal PDF della fattura estera al file XML per Aruba">v3.95 — 26/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1399,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.94';
+window.APP_VERSION = '3.95';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -14846,10 +14849,11 @@ async function salvaMastrini(){
 }
 async function caricaFinanzeDaCloud(){
   try{
-    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini','fin_regole','fin_scadenze']);
+    const { data, error } = await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_pin','fin_mastrini','fin_regole','fin_scadenze','fin_autofatture']);
     if(error) console.error('Finanze load:', error.message);
     REGOLE_ERR = !!error || !Array.isArray(data);
-    SCAD_ERR = REGOLE_ERR;
+    SCAD_ERR = REGOLE_ERR; AF_ERR = REGOLE_ERR;
+    { const ra=(data||[]).find(r=>r.id==='fin_autofatture'); AF = ra ? ra.valore : null; }
     { const rs=(data||[]).find(r=>r.id==='fin_scadenze'); SCAD = rs && rs.valore && Array.isArray(rs.valore.voci) ? rs.valore : null; }
     { const rr=(data||[]).find(r=>r.id==='fin_regole'); REGOLE = rr && Array.isArray(rr.valore) ? rr.valore : null; }   // null = mai salvate → regole di partenza (solo in memoria)
     let found=false, mastFound=false;
@@ -14857,9 +14861,9 @@ async function caricaFinanzeDaCloud(){
     if(!mastFound || !MASTRINI.length){ MASTRINI = Object.keys(DEFAULT_NATURA).map(k=>({nome:k,natura:DEFAULT_NATURA[k]})); await salvaMastrini(); }
     if(migraNatureMastrini()>0) await salvaMastrini();   // riclassificazione nature v3.30 (una tantum)
     if(!found){ let old=[]; try{ old=JSON.parse(localStorage.getItem('fin_movimenti')||'[]'); }catch(e){} DATA = old||[]; if(DATA.length) await salvaFinanze(); }   /* migrazione una-tantum dal vecchio browser */
-  }catch(e){ console.error('Finanze load fail:', e); REGOLE_ERR = true; SCAD_ERR = true; }
+  }catch(e){ console.error('Finanze load fail:', e); REGOLE_ERR = true; SCAD_ERR = true; AF_ERR = true; }
   finally{ FIN_LOADED = true; }
-  if(FIN_UNLOCKED){ const p=document.getElementById('page-finanze'); if(p&&p.classList.contains('active')){ try{renderTable();renderResoconto();scadAvviso();if(TAB==='scad')renderScadenze();}catch(e){} } }
+  if(FIN_UNLOCKED){ const p=document.getElementById('page-finanze'); if(p&&p.classList.contains('active')){ try{renderTable();renderResoconto();scadAvviso();if(TAB==='scad')renderScadenze();if(TAB==='af'&&!_afD)renderAutofatture();}catch(e){} } }
 }
 window.caricaFinanzeDaCloud = caricaFinanzeDaCloud;
 const imp = m => m.lordo/(1+m.aliquota);
@@ -14903,6 +14907,7 @@ function skeleton(){
      <div class="tab active" id="fin-t-mov" onclick="finTab('mov')">Movimenti</div>
      <div class="tab" id="fin-t-res" onclick="finTab('res')">Resoconto</div>
      <div class="tab" id="fin-t-scad" onclick="finTab('scad')">Scadenze</div>
+     <div class="tab" id="fin-t-af" onclick="finTab('af')">Autofatture</div>
    </div>
    <div id="fin-scad-avviso"></div>
    <div id="fin-mov">
@@ -15004,7 +15009,8 @@ function skeleton(){
      </div>
    </div>
    <div id="fin-res" style="display:none"></div>
-   <div id="fin-scad" style="display:none"></div>`;
+   <div id="fin-scad" style="display:none"></div>
+   <div id="fin-af" style="display:none"></div>`;
   BUILT = true;
 }
 
@@ -15058,6 +15064,9 @@ window.finTab = function(t){
   document.getElementById('fin-res').style.display = t==='res'?'':'none';
   document.getElementById('fin-t-scad').classList.toggle('active', t==='scad');
   document.getElementById('fin-scad').style.display = t==='scad'?'':'none';
+  document.getElementById('fin-t-af').classList.toggle('active', t==='af');
+  document.getElementById('fin-af').style.display = t==='af'?'':'none';
+  if(t==='af') renderAutofatture();
   // v3.46: si nascondono SOLO i pulsanti del Registro, non tutta la barra
   // (così ↻ Aggiorna e ◫ Dividi restano disponibili anche sul Resoconto)
   ['fin-act-nuovo','fin-act-import'].forEach(i=>{ const b=document.getElementById(i); if(b) b.style.display = t==='mov'?'':'none'; });
@@ -16019,6 +16028,181 @@ async function _scadSalva(fn){
     SCAD = cur; return true;
   }catch(e){ alert('Scadenze non salvate: controlla la connessione.'); return false; }
   finally{ renderScadenze(); scadAvviso(); }
+}
+// ─── AUTOFATTURE ESTERE (v3.95) ──────────────────────────────────────────────
+// PDF della fattura estera → dati letti in automatico → Andrea controlla → XML TD17/TD18/TD19 da caricare su Aruba.
+// Regole: Guida Agenzia Entrate v1.9 (cedente = fornitore estero, data = ricezione se UE, fattura estera in 2.1.6,
+// numerazione dedicata, N4 se esente). Commissioni SumUp = TD17 N4 (servizio finanziario esente).
+// Dati in impostazioni 'fin_autofatture': { fornitori:[…], fatte:[…] }. Niente viene inviato da qui.
+const AF_UE = ['AT','BE','BG','CY','CZ','DE','DK','EE','EL','GR','ES','FI','FR','HR','HU','IE','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK'];
+const AF_NATURE = { N4:'Esente art. 10 DPR 633/72' };
+let AF = null, AF_ERR = false, _afCoda = [], _afD = null;
+function afBase(){ return { fornitori:[{ id:'af_sumup', nome:'SumUp Limited', paese:'IE', piva:'9813461A', indirizzo:'Block 8, Harcourt Centre, Charlotte Way', comune:'Dublin D02 K580', tipo:'TD17', iva:'N4', descr:'Commissioni sulle transazioni', mensile:true }], fatte:[] }; }
+function afDati(){ return (AF && Array.isArray(AF.fornitori) && Array.isArray(AF.fatte)) ? AF : afBase(); }
+async function afSalva(fn){
+  if(AF_ERR){ alert('Le autofatture non sono state lette dal cloud: ricarica la pagina prima di modificarle.'); return false; }
+  try{
+    const { data, error } = await sb.from('impostazioni').select('valore').eq('id','fin_autofatture').maybeSingle();
+    if(error) throw error;
+    const cur = (data && data.valore && Array.isArray(data.valore.fornitori) && Array.isArray(data.valore.fatte)) ? data.valore : afBase();
+    const stop = fn(cur); if(stop){ AF=cur; alert(stop); return false; }
+    const { error:e2 } = await sb.from('impostazioni').upsert({ id:'fin_autofatture', valore:cur }); if(e2) throw e2;
+    AF = cur; return true;
+  }catch(e){ alert('Non salvato: '+((e&&e.message)||'controlla la connessione')); return false; }
+}
+const _afOggi = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+// entro il 15 del mese dopo la ricezione
+function afEntro(ricez){ const [y,m]=String(ricez).split('-').map(Number); return m===12 ? (y+1)+'-01-15' : y+'-'+String(m+1).padStart(2,'0')+'-15'; }
+const _afPivaNorm = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const _afMESI = {gennaio:1,january:1,jan:1,febbraio:2,february:2,feb:2,marzo:3,march:3,mar:3,aprile:4,april:4,apr:4,maggio:5,may:5,giugno:6,june:6,jun:6,luglio:7,july:7,jul:7,agosto:8,august:8,aug:8,settembre:9,september:9,sep:9,sept:9,ottobre:10,october:10,oct:10,novembre:11,november:11,nov:11,dicembre:12,december:12,dec:12};
+function _afData(s){
+  s=String(s||''); let m; const iso=(y,mm,g)=>(mm>=1&&mm<=12&&g>=1&&g<=31)?y+'-'+String(mm).padStart(2,'0')+'-'+String(g).padStart(2,'0'):'';
+  if(m=s.match(/(\d{4})-(\d{2})-(\d{2})/)) return iso(m[1],+m[2],+m[3]);
+  if(m=s.match(/(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/)) return iso(m[3],+m[2],+m[1]);
+  if(m=s.match(/(\d{1,2})\.?\s+([a-z]+)\.?,?\s+(\d{4})/i)){ const k=_afMESI[m[2].toLowerCase()]; if(k) return iso(m[3],k,+m[1]); }
+  if(m=s.match(/([a-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})/i)){ const k=_afMESI[m[1].toLowerCase()]; if(k) return iso(m[3],k,+m[2]); }
+  return '';
+}
+function _afNum(s){ let t=String(s||'').replace(/[^\d.,]/g,''); if(!t) return NaN; const v=t.lastIndexOf(','), p=t.lastIndexOf('.'); if(v>p) t=t.replace(/\./g,'').replace(',','.'); else t=t.replace(/,/g,''); return parseFloat(t); }
+// legge i dati dal testo del PDF; quello che non trova resta vuoto e lo scrive Andrea
+function afLeggi(testo, fornitori){
+  // nel PDF di SumUp il trattino è un carattere «privato» (U+E088): tra due lettere/cifre vale «-»
+  const strano=/[A-Z0-9][\uE000-\uF8FF][A-Z0-9]/i.test(String(testo||''));
+  const t=String(testo||'').replace(/([A-Z0-9])[\uE000-\uF8FF](?=[A-Z0-9])/gi,'$1-').replace(/[\uE000-\uF8FF]/g,' ').replace(/[\u2010-\u2015\u2212]/g,'-'), tn=_afPivaNorm(t), mia=FATT_CONFIG.partitaIva, out={ numEst:'', dataEst:'', imponibile:'', fornitore:null, paese:'', piva:'', valuta:'', ivaEsposta:false, strano, mia:tn.includes(mia) };
+  out.fornitore = fornitori.find(f=>f.piva && tn.includes(_afPivaNorm(f.paese+f.piva))) || null;
+  if(!out.fornitore){ const m=[...t.matchAll(/\b([A-Z]{2})[ ]?((?=[A-Z0-9]*\d)[A-Z0-9]{8,12})\b/g)].find(x=>AF_UE.includes(x[1]) && (x[2].match(/\d/g)||[]).length>=7); if(m){ out.paese=m[1]==='EL'?'GR':m[1]; out.piva=m[2]; } }
+  let m=t.match(/(?:numero\s+(?:della\s+)?fattura|numero\s+documento|fattura\s+n(?:\.|°|umero)|invoice\s+(?:number|no\.?|#)|document\s+number)\s*:?\s*([A-Z0-9][A-Z0-9\-\/_.]*\d[A-Z0-9\-\/_.]*)/i);
+  if(m) out.numEst=m[1].replace(/[.\-\/_]+$/,'');
+  m=t.match(/(?:data\s+(?:della\s+)?fattura|data\s+di\s+emissione|invoice\s+date|date\s+of\s+issue|issue\s+date|(?:^|\n)\s*data)\s*:?\s*([^\n]{6,40})/i);
+  if(m) out.dataEst=_afData(m[1]);
+  const imp=r=>{ const x=t.match(r); return x?_afNum(x[1]):NaN; };
+  let v=imp(/commissione\s+sumup\s*(?:€|EUR)?\s*([\d.,]+)/i);
+  if(!isFinite(v)) v=imp(/(?:^|\n)\s*(?:subtotal|subtotale|imponibile|totale\s+imponibile|total\s+excl[^\n\d€]*|taxable\s+amount)\s*:?\s*(?:€|EUR)?\s*([\d.,]+)/i);
+  if(!isFinite(v)) v=imp(/(?:^|\n)\s*(?:totale|total|amount\s+due|importo\s+totale)\s*:?\s*(?:€|EUR)?\s*([\d.,]+)/i);
+  if(isFinite(v)) out.imponibile=v;
+  if(/(US\$|\bUSD\b|\bGBP\b|£|\$\s?\d)/.test(t) && !/€|\bEUR\b/.test(t)) out.valuta='altra';
+  out.ivaEsposta = /\b(?:iva|vat|tva|iva\/vat)\s*\(?\s*(?:2[0-5]|1\d)(?:[.,]\d+)?\s*%/i.test(t);
+  return out;
+}
+function _afCaricaPdfJs(){
+  return new Promise((ok,ko)=>{
+    if(window.pdfjsLib) return ok(window.pdfjsLib);
+    const s=document.createElement('script'), base='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/'; s.src=base+'pdf.min.js';
+    s.onload=()=>{ window.pdfjsLib.GlobalWorkerOptions.workerSrc=base+'pdf.worker.min.js'; ok(window.pdfjsLib); };
+    s.onerror=()=>ko(new Error('Impossibile caricare il lettore PDF (verifica la connessione).')); document.head.appendChild(s);
+  });
+}
+async function _afTestoPdf(file){   // il PDF resta nel browser: non viene mandato a nessuno
+  const lib=await _afCaricaPdfJs(), doc=await lib.getDocument({ data:new Uint8Array(await file.arrayBuffer()), isEvalSupported:false }).promise; let out='';
+  for(let p=1;p<=Math.min(doc.numPages,6);p++){
+    const righe=[]; (await (await doc.getPage(p)).getTextContent()).items.forEach(i=>{ if(!i.str.trim()) return; const y=i.transform[5], r=righe.find(x=>Math.abs(x.y-y)<3); (r||(righe.push({y,c:[]}),righe[righe.length-1])).c.push([i.transform[4],i.str,i.width||0]); });
+    out+=righe.sort((a,b)=>b.y-a.y).map(r=>r.c.sort((a,b)=>a[0]-b[0]).reduce((s,c,k,v)=>s+(k&&c[0]-(v[k-1][0]+v[k-1][2])>1?' ':'')+c[1],'').replace(/\s+/g,' ').trim()).join('\n')+'\n';
+  }
+  return out;
+}
+function _afBozza(l, nomeFile){
+  const D=afDati(), f=l.fornitore, oggi=_afOggi(), anno=oggi.slice(0,4);
+  const ult=D.fatte.filter(x=>String(x.data).slice(0,4)===anno).sort((a,b)=>b.seq-a.seq)[0], pros=ult?fattNumeroSuccessivo(ult.numero, anno):null;
+  return { file:nomeFile||'', fornId:f?f.id:'', nome:f?f.nome:'', paese:f?f.paese:l.paese||'', piva:f?f.piva:l.piva||'', indirizzo:f?f.indirizzo:'', comune:f?f.comune:'', tipo:f?f.tipo:'', iva:f?f.iva:'', descr:f?f.descr:'', mensile:f?!!f.mensile:false,
+    numEst:l.numEst||'', dataEst:l.dataEst||'', ricez:oggi, imponibile:l.imponibile===''||l.imponibile==null?'':String(l.imponibile), numero:pros?pros.numeroDoc:'', avvisi:[l.strano && !f?'Il PDF contiene caratteri che non si leggono bene: confronta con attenzione il numero della fattura.':'', l.valuta?'Il documento non sembra in euro: l\'importo va convertito, scrivi quello in EUR.':'', l.ivaEsposta?'Nel documento sembra esserci IVA già addebitata: in quel caso l\'autofattura potrebbe non servire. Controlla prima col commercialista.':'', nomeFile && l.mia===false?'Nel documento non trovo la tua partita IVA: controlla che la fattura sia intestata all\'azienda.':'', nomeFile && !f?'Fornitore nuovo: completa i suoi dati, la prossima volta li ritrovi già scritti.':''].filter(Boolean) };
+}
+window.afFile = async function(inp){
+  const files=Array.from(inp.files||[]); inp.value=''; if(!files.length) return;
+  const st=document.getElementById('af-stato'); if(st) st.textContent='Leggo '+files.length+(files.length===1?' documento…':' documenti…');
+  for(const f of files){ try{ _afCoda.push({ l:afLeggi(await _afTestoPdf(f), afDati().fornitori), n:f.name }); }catch(e){ alert('Non riesco a leggere «'+f.name+'»: '+((e&&e.message)||e)); } }
+  if(!_afD) _afProssima(); else renderAutofatture();
+};
+function _afProssima(){ const x=_afCoda.shift(); _afD = x ? _afBozza(x.l, x.n) : null; renderAutofatture(); }
+window.afManuale = function(){ _afD=_afBozza({},''); renderAutofatture(); };
+window.afAnnulla = function(){ _afProssima(); };
+window.afCampo = function(k,v){ if(!_afD) return; _afD[k]= k==='mensile' ? !!v : String(v).trim();
+  if(k==='fornId'){ const f=afDati().fornitori.find(x=>x.id===v); if(f) Object.assign(_afD,{ nome:f.nome, paese:f.paese, piva:f.piva, indirizzo:f.indirizzo, comune:f.comune, tipo:f.tipo, iva:f.iva, descr:f.descr, mensile:!!f.mensile }); }
+  // si ridisegna solo il riepilogo: rifare tutto il modulo farebbe perdere il clic su «Crea» o il campo appena toccato
+  if(k==='fornId') renderAutofatture(); else { const b=document.getElementById('af-riep'); if(b) b.innerHTML=_afRiepilogo(); }
+};
+function _afRiepilogo(){
+  const d=_afD, c=afControlla(d, afDati().fatte);
+  if(c.errore) return '<span style="color:var(--red)">'+esc(c.errore)+'</span>';
+  return 'Imponibile <b>'+eurF(c.imp)+'</b> · IVA <b>'+eurF(c.imposta)+'</b> · data documento '+fmtDate(c.data)+' · da inviare entro il <b>'+fmtDate(afEntro(d.ricez))+'</b>'+(d.iva==='N4'&&c.imp>77.47?'<br>⚠ Importo esente sopra 77,47 €: chiedi al commercialista se serve il bollo.':'');
+}
+function afControlla(d, fatte){
+  const P=String(d.paese||'').toUpperCase(), ue=AF_UE.includes(P), piva=_afPivaNorm(d.piva).replace(new RegExp('^'+P+'(?=.*\\d)'),''), imp=Math.round(_afNum(d.imponibile)*100)/100;
+  if(!d.nome||!d.indirizzo||!d.comune) return { errore:'Mancano nome, indirizzo o città del fornitore.' };
+  if(!/^[A-Z]{2}$/.test(P)) return { errore:'Il paese del fornitore è la sigla di 2 lettere (es. IE, LU, ES, DE).' };
+  if(P==='IT') return { errore:'Il fornitore risulta italiano: l\'autofattura estera non va fatta.' };
+  if(!piva) return { errore:'Manca la partita IVA (o l\'identificativo fiscale) del fornitore.' };
+  if(!['TD17','TD18','TD19'].includes(d.tipo)) return { errore:'Scegli il tipo: TD17 servizi, TD18 merce spedita da un paese UE, TD19 merce già in Italia.' };
+  if(d.tipo==='TD18' && !ue) return { errore:'TD18 vale solo per merce acquistata da un paese UE. Fuori UE di solito c\'è la dogana: chiedi al commercialista.' };
+  if(d.iva!=='22' && d.iva!=='N4') return { errore:'Scegli l\'IVA: 22% oppure esente N4.' };
+  if(!d.numEst || d.numEst.length>20) return { errore:d.numEst?'Il numero della fattura estera supera i 20 caratteri ammessi: accorcialo (tieni la parte finale).':'Manca il numero della fattura estera.' };
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d.dataEst)||!/^\d{4}-\d{2}-\d{2}$/.test(d.ricez)) return { errore:'Mancano la data della fattura estera o quella in cui l\'hai ricevuta.' };
+  if(d.ricez<d.dataEst) return { errore:'La data di ricezione è precedente alla data della fattura.' };
+  if(d.ricez>_afOggi()) return { errore:'La data di ricezione è nel futuro.' };
+  if(!(imp>0)) return { errore:'L\'importo deve essere maggiore di zero. Per le note di credito chiedi al commercialista.' };
+  if(!d.numero||!/\d/.test(d.numero)||d.numero.length>20) return { errore:'Scrivi il numero dell\'autofattura (massimo 20 caratteri).' };
+  const data = ue ? d.ricez : d.dataEst;   // UE: ricezione; extra-UE: effettuazione dell'operazione
+  if(fatte.some(x=>String(x.numero).toUpperCase()===d.numero.toUpperCase() && String(x.data).slice(0,4)===data.slice(0,4))) return { errore:'Il numero '+d.numero+' è già usato da un\'altra autofattura.' };
+  const dop=fatte.find(x=>_afPivaNorm(x.f.piva)===piva && String(x.numEst).toUpperCase()===d.numEst.toUpperCase() && String(x.dataEst).slice(0,4)===d.dataEst.slice(0,4));
+  if(dop) return { errore:'Per questa fattura estera hai già fatto l\'autofattura n. '+dop.numero+'.' };
+  const imposta = d.iva==='22' ? Math.round(imp*22)/100 : 0;
+  return { P, piva, imp, imposta, totale:Math.round((imp+imposta)*100)/100, data, ue };
+}
+function afXml(x){   // x = riga salvata in 'fatte'
+  const C=FATT_CONFIG, e=(s,n)=>xmlEscape(fattSanifica(s).slice(0,n||1000)), n4=x.iva==='N4', al=n4?'0.00':'22.00', nat=n4?'<Natura>N4</Natura>\n':'', prog='Z'+String(x.data).slice(2,4)+String(x.seq).padStart(5,'0');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<p:FatturaElettronica versione="'+C.formatoTrasmissione+'" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n<FatturaElettronicaHeader>\n'+
+  '<DatiTrasmissione>\n<IdTrasmittente><IdPaese>'+C.idTrasmittente.paese+'</IdPaese><IdCodice>'+C.idTrasmittente.codice+'</IdCodice></IdTrasmittente>\n<ProgressivoInvio>'+prog+'</ProgressivoInvio>\n<FormatoTrasmissione>'+C.formatoTrasmissione+'</FormatoTrasmissione>\n<CodiceDestinatario>0000000</CodiceDestinatario>\n</DatiTrasmissione>\n'+
+  '<CedentePrestatore>\n<DatiAnagrafici>\n<IdFiscaleIVA><IdPaese>'+x.f.paese+'</IdPaese><IdCodice>'+xmlEscape(x.f.piva)+'</IdCodice></IdFiscaleIVA>\n<Anagrafica><Denominazione>'+e(x.f.nome,80)+'</Denominazione></Anagrafica>\n<RegimeFiscale>RF18</RegimeFiscale>\n</DatiAnagrafici>\n<Sede>\n<Indirizzo>'+e(x.f.indirizzo,60)+'</Indirizzo>\n<CAP>00000</CAP>\n<Comune>'+e(x.f.comune,60)+'</Comune>\n<Nazione>'+x.f.paese+'</Nazione>\n</Sede>\n</CedentePrestatore>\n'+
+  '<CessionarioCommittente>\n<DatiAnagrafici>\n<IdFiscaleIVA><IdPaese>'+C.paese+'</IdPaese><IdCodice>'+C.partitaIva+'</IdCodice></IdFiscaleIVA>\n<CodiceFiscale>'+C.codiceFiscale+'</CodiceFiscale>\n<Anagrafica><Nome>'+e(C.nome)+'</Nome><Cognome>'+e(C.cognome)+'</Cognome></Anagrafica>\n</DatiAnagrafici>\n<Sede>\n<Indirizzo>'+e(C.sede.indirizzo)+'</Indirizzo>\n<NumeroCivico>'+e(C.sede.numeroCivico)+'</NumeroCivico>\n<CAP>'+C.sede.cap+'</CAP>\n<Comune>'+e(C.sede.comune)+'</Comune>\n<Provincia>'+C.sede.provincia+'</Provincia>\n<Nazione>'+C.sede.nazione+'</Nazione>\n</Sede>\n</CessionarioCommittente>\n'+
+  '<SoggettoEmittente>CC</SoggettoEmittente>\n</FatturaElettronicaHeader>\n<FatturaElettronicaBody>\n<DatiGenerali>\n<DatiGeneraliDocumento>\n<TipoDocumento>'+x.tipo+'</TipoDocumento>\n<Divisa>EUR</Divisa>\n<Data>'+x.data+'</Data>\n<Numero>'+xmlEscape(x.numero)+'</Numero>\n<ImportoTotaleDocumento>'+fattNum2(x.totale)+'</ImportoTotaleDocumento>\n</DatiGeneraliDocumento>\n'+
+  '<DatiFattureCollegate>\n<IdDocumento>'+xmlEscape(x.numEst)+'</IdDocumento>\n<Data>'+x.dataEst+'</Data>\n</DatiFattureCollegate>\n</DatiGenerali>\n'+
+  '<DatiBeniServizi>\n<DettaglioLinee>\n<NumeroLinea>1</NumeroLinea>\n<Descrizione>'+e(x.descr)+'</Descrizione>\n<Quantita>1.00</Quantita>\n<PrezzoUnitario>'+fattNum2(x.imponibile)+'</PrezzoUnitario>\n<PrezzoTotale>'+fattNum2(x.imponibile)+'</PrezzoTotale>\n<AliquotaIVA>'+al+'</AliquotaIVA>\n'+nat+'</DettaglioLinee>\n'+
+  '<DatiRiepilogo>\n<AliquotaIVA>'+al+'</AliquotaIVA>\n'+nat+'<ImponibileImporto>'+fattNum2(x.imponibile)+'</ImponibileImporto>\n<Imposta>'+fattNum2(x.imposta)+'</Imposta>\n'+(n4?'<RiferimentoNormativo>'+AF_NATURE.N4+'</RiferimentoNormativo>\n':'<EsigibilitaIVA>I</EsigibilitaIVA>\n')+'</DatiRiepilogo>\n</DatiBeniServizi>\n</FatturaElettronicaBody>\n</p:FatturaElettronica>';
+}
+// nome file: comincia con Z, le fatture di vendita con 0 → non si sovrappongono mai
+function afNomeFile(x){ return 'IT'+FATT_CONFIG.partitaIva+'_Z'+(Number(String(x.data).slice(2,4))*1000+x.seq).toString(36).toUpperCase().padStart(4,'0')+'.xml'; }
+function _afScarica(x){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([afXml(x)],{type:'application/xml'})); a.download=afNomeFile(x); document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },400); }
+window.afCrea = async function(){
+  const d=_afD; if(!d) return; const c=afControlla(d, afDati().fatte); if(c.errore){ alert(c.errore); return; }
+  if(!confirm('Creo l\'autofattura '+d.numero+' ('+d.tipo+')\n\nFornitore: '+d.nome+' ('+c.P+c.piva+')\nFattura estera: '+d.numEst+' del '+fmtDate(d.dataEst)+'\nData autofattura: '+fmtDate(c.data)+'\nImponibile '+eurF(c.imp)+' · IVA '+(d.iva==='22'?'22% '+eurF(c.imposta):'esente N4')+'\n\nHai controllato i dati con il PDF?')) return;
+  let riga=null;
+  const ok=await afSalva(cur=>{
+    const c2=afControlla(d, cur.fatte); if(c2.errore) return c2.errore;   // qualcun altro può averla appena fatta
+    let f=cur.fornitori.find(x=>_afPivaNorm(x.paese+x.piva)===c.P+c.piva); if(!f){ f={ id:'af'+Date.now() }; cur.fornitori.push(f); }
+    Object.assign(f,{ nome:d.nome, paese:c.P, piva:c.piva, indirizzo:d.indirizzo, comune:d.comune, tipo:d.tipo, iva:d.iva, descr:d.descr||'Servizi', mensile:!!d.mensile });
+    const anno=c.data.slice(0,4); cur.seq=cur.seq||{}; const seq=cur.seq[anno]=(cur.seq[anno]||0)+1;
+    riga={ id:'aft'+Date.now(), seq, numero:d.numero, data:c.data, ricez:d.ricez, tipo:d.tipo, f:{ id:f.id, nome:f.nome, paese:f.paese, piva:f.piva, indirizzo:f.indirizzo, comune:f.comune }, descr:f.descr, numEst:d.numEst, dataEst:d.dataEst, imponibile:c.imp, iva:d.iva, imposta:c.imposta, totale:c.totale, caricata:false };
+    cur.fatte.push(riga);
+  });
+  if(!ok) return; _afScarica(riga); _afProssima();
+};
+window.afRiscarica = function(id){ const x=afDati().fatte.find(y=>y.id===id); if(x) _afScarica(x); };
+window.afCaricata = async function(id,on){ await afSalva(c=>{ const x=c.fatte.find(y=>y.id===id); if(x) x.caricata=!!on; }); renderAutofatture(); };
+window.afElimina = async function(id){ const x=afDati().fatte.find(y=>y.id===id); if(!x) return; if(x.caricata){ alert('È segnata come caricata su Aruba: non si elimina.'); return; }
+  if(!confirm('Eliminare l\'autofattura '+x.numero+'?\n\nFallo SOLO se il file non è stato inviato da Aruba. Il numero torna libero.')) return; await afSalva(c=>{ c.fatte=c.fatte.filter(y=>y.id!==id || y.caricata); }); renderAutofatture(); };
+function renderAutofatture(){
+  const root=document.getElementById('fin-af'); if(!root) return; const D=afDati(), d=_afD, oggi=_afOggi(), mese=oggi.slice(0,7);
+  const mancano=D.fornitori.filter(f=>f.mensile && !D.fatte.some(x=>x.f.id===f.id && String(x.ricez).slice(0,7)===mese));
+  const inp=(k,l,o='')=>`<div class="form-group" style="flex:1 1 160px;min-width:0"><label>${l}</label><input ${o.includes('type=')?'':'type="text"'} value="${esc(d[k])}" ${o} onchange="afCampo('${k}',this.value)" style="width:100%"></div>`;
+  const sel=(k,l,op)=>`<div class="form-group" style="flex:1 1 160px;min-width:0"><label>${l}</label><select onchange="afCampo('${k}',this.value)" style="width:100%"><option value="">— scegli —</option>${op.map(([v,t])=>`<option value="${v}" ${d[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select></div>`;
+  let form='';
+  if(d){ const rg=x=>`<div style="display:flex;flex-wrap:wrap;gap:0 10px">${x}</div>`;
+    form=`<div class="card" style="margin-bottom:12px"><div class="form-section-title">Nuova autofattura${d.file?' · '+esc(d.file):''}${_afCoda.length?' · altre '+_afCoda.length+' in coda':''}</div>
+    ${d.avvisi.map(a=>`<div class="alert alert-amber" style="display:block;padding:6px 10px;margin-bottom:6px;font-size:12px">⚠ ${esc(a)}</div>`).join('')}
+    ${rg(sel('fornId','Fornitore salvato',D.fornitori.map(f=>[f.id,f.nome]))+inp('nome','Nome')+inp('paese','Paese (sigla)','maxlength="2"')+inp('piva','Partita IVA estera'))}
+    ${rg(inp('indirizzo','Indirizzo')+inp('comune','Città')+inp('descr','Descrizione'))}
+    ${rg(inp('numEst','N. fattura estera')+inp('dataEst','Data fattura estera','type="date"')+inp('ricez','Ricevuta il','type="date"')+inp('imponibile','Importo in € senza IVA','inputmode="decimal"'))}
+    ${rg(sel('tipo','Tipo',[['TD17','TD17 · servizi'],['TD18','TD18 · merce da paese UE'],['TD19','TD19 · merce già in Italia']])+sel('iva','IVA',[['22','22%'],['N4','Esente N4 (commissioni di pagamento)']])+inp('numero','N. autofattura','placeholder="deciso col commercialista"'))}
+    <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin:4px 0 8px"><input type="checkbox" style="width:auto" ${d.mensile?'checked':''} onchange="afCampo('mensile',this.checked)"> Arriva ogni mese: avvisami se manca</label>
+    <div id="af-riep" style="font-size:12px;color:var(--ink2);margin-bottom:8px">${_afRiepilogo()}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="afCrea()">Crea e scarica XML</button><button class="btn btn-ghost btn-sm" onclick="afAnnulla()">${_afCoda.length?'Salta':'Annulla'}</button></div></div>`; }
+  const righe=D.fatte.slice().sort((a,b)=>b.data.localeCompare(a.data)||b.seq-a.seq).map(x=>{ const sc=afEntro(x.ricez), tardi=!x.caricata&&sc<oggi; return `<div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--border);font-size:13px"><b class="text-mono">${esc(x.numero)}</b><span>${fmtDate(x.data)}</span><span>${x.tipo}</span><span style="flex:1 1 150px;min-width:0">${esc(x.f.nome)} · ${esc(x.numEst)}</span><span class="text-mono">${eurF(x.imponibile)}${x.imposta?' + IVA '+eurF(x.imposta):''}</span>
+    <label style="display:flex;gap:5px;align-items:center;font-size:12px"><input type="checkbox" style="width:auto" ${x.caricata?'checked':''} onchange="afCaricata('${x.id}',this.checked)"> inviata da Aruba</label>${x.caricata?'':`<span style="font-size:11px;color:${tardi?'var(--red)':'var(--ink3)'}">entro ${fmtDate(sc)}</span>`}
+    <button class="btn btn-sm" onclick="afRiscarica('${x.id}')">↓ XML</button>${x.caricata?'':`<button class="btn btn-sm btn-ghost" title="Solo se non è stata inviata" onclick="afElimina('${x.id}')">✕</button>`}</div>`; }).join('');
+  root.innerHTML=`${AF_ERR?'<div class="alert alert-amber" style="display:block">Autofatture non lette dal cloud: ricarica la pagina.</div>':''}
+    <div class="card" style="margin-bottom:12px"><div style="font-size:13px;margin-bottom:8px">Carica i PDF delle fatture estere: leggo i dati, tu li controlli e scarichi il file XML da caricare su Aruba. <b>Da qui non parte nessun invio.</b></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label class="btn btn-primary btn-sm" style="cursor:pointer">📄 Carica PDF<input type="file" accept="application/pdf,.pdf" multiple style="display:none" onchange="afFile(this)"></label><button class="btn btn-sm" onclick="afManuale()">Scrivi a mano</button><span id="af-stato" style="font-size:12px;color:var(--ink3)"></span></div>
+    ${mancano.length?`<div style="font-size:12px;color:var(--amber);margin-top:8px">Questo mese manca ancora: <b>${mancano.map(f=>esc(f.nome)).join(', ')}</b></div>`:''}</div>
+    ${form}<div class="card"><div class="form-section-title">Autofatture create</div>${righe||'<div style="font-size:13px;color:var(--ink3)">Ancora nessuna.</div>'}</div>`;
 }
 let _scadMese = null, _scadEdit = false;
 // avviso in cima al Registro + numero sulla scheda
