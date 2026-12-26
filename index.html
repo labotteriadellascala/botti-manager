@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Import: importi e descrizioni giusti anche nei file separati da virgole, con sostituzione delle righe sbagliate">v3.92 — 24/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: controllo del CAP (5 cifre) e della provincia prima di creare il file">v3.93 — 26/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.92';
+window.APP_VERSION = '3.93';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -2187,7 +2187,7 @@ function fattClienteDaOrdine(o){
   return {
     denominazione: o.cliente||'',
     partitaIva: isPiva?cfRaw:'', codiceFiscale: isPiva?(o.cfPersona||''):cfRaw,
-    indirizzo: ind.via||'', cap: ind.cap||'', comune: ind.citta||'', provincia: (ind.provincia||'').toUpperCase(),
+    indirizzo: ind.via||'', cap: String(ind.cap||'').trim(), comune: ind.citta||'', provincia: String(ind.provincia||'').trim().toUpperCase(),
     nazione:'IT', codiceDestinatario:'0000000', pec:'',
   };
 }
@@ -2635,6 +2635,9 @@ function fattControlla(o, fatture, lordo, metodo, pagamentoKey){
   if(cli.partitaIva && !fattPivaValida(cli.partitaIva)) return {errore:'La partita IVA del cliente «'+cli.partitaIva+'» non è valida (la cifra di controllo non torna): correggila nell\'ordine e salva.'};
   if(!cli.indirizzo||!cli.cap||!cli.comune) return {errore:'Indirizzo di fatturazione incompleto (via/CAP/città): compila e salva l\'ordine.'};
   if(!cli.provincia) return {errore:'Manca la PROVINCIA nell\'indirizzo (campo nuovo): compila e salva l\'ordine.'};
+  // v3.93: CAP e provincia nel formato dell'Agenzia, altrimenti Aruba rifiuta il file (es. 6135 invece di 06135)
+  if(!/^\d{5}$/.test(cli.cap)) return {errore:'Il CAP del cliente «'+cli.cap+'» non ha 5 cifre'+(/^\d{4}$/.test(cli.cap)?' (forse manca lo zero iniziale: 0'+cli.cap+'?)':'')+': correggilo nell\'ordine e salva, altrimenti Aruba rifiuta la fattura.'};
+  if(!/^[A-Z]{2}$/.test(cli.provincia)) return {errore:'La provincia del cliente «'+cli.provincia+'» deve essere la sigla di 2 lettere (es. VR): correggila nell\'ordine e salva.'};
   const mp = FATT_MP[metodo]||null;
   if(!mp) return {errore:'Il pagamento non ha un metodo (CONTANTI/POS/BONIFICO): impostalo nella riga e salva.'};
   if(metodo==='CONTANTI' && lordo>FATT_CONFIG.limiteContanti) return {errore:'Contanti oltre il limite di legge ('+FATT_CONFIG.limiteContanti+' €): non fatturabile come MP01.'};
