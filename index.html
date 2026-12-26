@@ -588,7 +588,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Fatture: controllo del CAP (5 cifre) e della provincia prima di creare il file">v3.93 — 26/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro → Resoconto: file con i dati per l'analisi trimestrale">v3.94 — 26/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1396,7 +1396,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.93';
+window.APP_VERSION = '3.94';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -15375,6 +15375,46 @@ window.mcToggleNat = function(i){
   const ar = document.getElementById('mc-ar-'+i); if(ar) ar.textContent = apri ? '▾' : '▸';
 };
 
+// v3.94: file unico per l'analisi trimestrale. I movimenti sono completi (valgono anche come copia di sicurezza);
+// da ordini, lead e preventivi tolgo nomi, recapiti, codici fiscali, indirizzi e token.
+const _ANA_VIA=/^(cliente|cognome|ragione_?sociale|e?mail|tel|telefono|cellulare|cf|cf_?persona|piva|partita_?iva|codice_?fiscale|indirizzo.*|via|cap|messaggio|allegati|storico.*|cliente_.*|firma.*)$|token/i;
+function _anaPulisci(x, cima){
+  if(Array.isArray(x)) return x.map(v=>_anaPulisci(v,false));
+  if(!x || typeof x!=='object') return x;
+  const o={}; Object.keys(x).forEach(k=>{ if(_ANA_VIA.test(k) || (cima && k==='nome')) return; o[k]=_anaPulisci(x[k],false); }); return o;
+}
+async function _anaTutte(tab, campi, filtro){   // Supabase dà al massimo 1000 righe per volta
+  const out=[];
+  for(let da=0;;da+=1000){
+    let q=sb.from(tab).select(campi).order('id').range(da,da+999); if(filtro) q=filtro(q);
+    const { data, error }=await q; if(error) throw error;
+    out.push(...(data||[])); if(!data || data.length<1000) return out;
+  }
+}
+window.finEsportaAnalisi = async function(){
+  const b=document.getElementById('fin-analisi'); if(b){ b.disabled=true; b.textContent='Preparo il file…'; }
+  try{
+    await caricaFinanzeDaCloud();
+    if(REGOLE_ERR){ alert('Non riesco a leggere il Registro dal cloud: controlla la connessione e riprova.'); return; }
+    const annoFa=new Date(); annoFa.setMonth(annoFa.getMonth()-13);
+    const d={ _tipo:'analisi', _data:new Date().toISOString(), _versione:window.APP_VERSION, movimenti:load(), mastrini:MASTRINI, regole:finRegole(), scadenze:SCAD };
+    ['ordini','ordiniEvento'].forEach(k=>{ d[k]=(DB.get(k)||[]).map(x=>_anaPulisci(x,true)); });
+    ['prodotti','accessori','materiali','canali','famiglie','tariffeMese'].forEach(k=>{ d[k]=DB.get(k); });
+    const mancano=[], prendi=async(k,f)=>{ try{ d[k]=await f(); }catch(e){ d[k]=null; mancano.push(k); console.error('Analisi '+k+':', e&&e.message); } };
+    await Promise.all([
+      prendi('dipendenti',()=>_anaTutte('dipendenti','id,nome,attivo')),
+      prendi('timbrature',()=>_anaTutte('timbrature','id,dipendente_id,tipo,ts',q=>q.gte('ts',annoFa.toISOString()))),
+      prendi('costificazioni',()=>_anaTutte('costificazioni','id,codice,dati,updated_at')),
+      prendi('fatture',()=>_anaTutte('botti_fatture','id,numero_completo,data,tipo,metodo_pagamento,ordine_id,imponibile,imposta,totale,stato,pagamento_key')),
+      prendi('lead',async()=>(await _anaTutte('lead_marketing','*')).map(x=>_anaPulisci(x,true))),
+      prendi('preventivi',async()=>(await _anaTutte('preventivi','*')).map(x=>_anaPulisci(x,true))),
+    ]);
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));
+    a.download='botti_analisi_'+d._data.slice(0,10)+'.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    if(mancano.length) alert('File scaricato, ma non sono riuscito a leggere: '+mancano.join(', ')+'.');
+  }catch(e){ alert('File non creato: '+((e&&e.message)||e)); }
+  finally{ const x=document.getElementById('fin-analisi'); if(x){ x.disabled=false; x.textContent='⬇ Dati per l\'analisi'; } }
+};
 function renderResoconto(){
   const box = document.getElementById('fin-res'); if(!box) return;
   const arr = load();
@@ -15537,6 +15577,7 @@ function renderResoconto(){
     + `<tr style="font-weight:700;border-top:2px solid var(--border2)"><td><span style="display:inline-block;width:14px"></span>TOTALE COSTI</td>${mcCols.map(c=>mcCell(c,'TOTALE')).join('')}</tr>`;
 
   box.innerHTML = `
+   <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn btn-sm" id="fin-analisi" onclick="finEsportaAnalisi()" title="Scarica un file con movimenti, ordini, prodotti, ore, fatture e lead, senza i recapiti dei clienti: serve per l'analisi ogni 3 mesi">⬇ Dati per l'analisi</button></div>
    <div class="fin-kpis">
      ${kpi('Totale entrate',entrate,'green')}
      ${kpi('Totale uscite',uscite,'red')}
