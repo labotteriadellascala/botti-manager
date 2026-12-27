@@ -591,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: smista da solo le fatture Amazon, anche dallo ZIP intero">v3.97 — 27/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: riconosce i venditori Amazon esteri con partita IVA italiana (TD19)">v3.98 — 27/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1399,7 +1399,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.97';
+window.APP_VERSION = '3.98';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -16127,18 +16127,31 @@ async function _afZip(file){
 // Fatture Amazon (v3.97). Quattro casi: riepilogo d'ordine, P.IVA italiana con IVA (niente da fare),
 // merce spedita da un paese UE a 0% art. 138 (TD18), tutto il resto → «da chiedere», senza creare niente.
 const AF_PAESI = { francia:'FR', spagna:'ES', germania:'DE', polonia:'PL', 'repubblica ceca':'CZ', cechia:'CZ', 'paesi bassi':'NL', olanda:'NL', belgio:'BE', austria:'AT', svezia:'SE', irlanda:'IE', lussemburgo:'LU', slovacchia:'SK', italia:'IT' };
+// il nome lungo va a capo nel blocco indirizzo: in alto («Venduto da …») è scritto intero
+function _afNomeIntero(corpo, t){
+  const n=(corpo.shift()||'').trim(), alto=((t.match(/venduto da ([^\n]+)/i)||[])[1]||'').trim();
+  if(!n || !alto.startsWith(n) || alto.length<=n.length) return n;
+  const resto=alto.slice(n.length).trim(); if(!(corpo[0]||'').startsWith(resto)) return n;
+  corpo[0]=corpo[0].slice(resto.length).replace(/^[\s,]+/,''); if(!corpo[0]) corpo.shift(); return alto;
+}
 function _afAmazon(t, out){
   if(/questa non è una fattura/i.test(t)) return { salta:'riepilogo' };
   const bl=t.match(/\[\[VENDITORE\]\]\n([\s\S]*?)\n\[\[FINE\]\]/); const az=/amazon\.[a-z.]+\/contact-us/i.test(t); if(!az) return null;
   if(!bl) return { chiedi:'documento Amazon con un\'impaginazione che non conosco: aprilo e controllalo.' };
   const righe=bl[1].split('\n'), iva=(righe.find(x=>/^P\. ?IVA/.test(x))||'').replace(/^P\. ?IVA\s*/,'').replace(/[^A-Z0-9]/gi,'').toUpperCase(), corpo=righe.filter(x=>!/^P\. ?IVA/.test(x));
-  const ult=corpo.length>2?corpo.pop().trim():'', naz=/^[A-Z]{2}$/.test(ult)?ult:(AF_PAESI[ult.toLowerCase()]||''), nome=corpo.shift()||'', comune=corpo.pop()||'', p=iva.slice(0,2);
-  const n=t.match(/numero fattura\s+([A-Z0-9\-]+)/i), d=t.match(/data di fatturazione[^\n]*?(\d{1,2}\s+[a-z]+\s+\d{4})/i), tot=t.match(/totale da pagare\s*€?\s*([\d.,]+)/i), da=t.match(/beni spediti da:\s*([^\n]+)/i), sp=da?(AF_PAESI[da[1].trim().toLowerCase()]||''):'';
+  const ult=corpo.length>2?corpo.pop().trim():'', naz=/^[A-Z]{2}$/.test(ult)?ult:(AF_PAESI[ult.toLowerCase()]||''), nome=_afNomeIntero(corpo, t), cap=corpo.length>1&&/^\d{4,6}$/.test(corpo[corpo.length-1].trim())?' '+corpo.pop().trim():'', comune=(corpo.pop()||'')+cap, p=iva.slice(0,2);
+  const n=t.match(/numero fattura\s+([A-Z0-9\-]+)/i), d=t.match(/data di fatturazione[^\n]*?(\d{1,2}\s+[a-z]+\s+\d{4}|\d{1,2}[.\/]\d{1,2}[.\/]\d{4})/i), tot=t.match(/totale da pagare\s*€?\s*([\d.,]+)/i), da=t.match(/beni spediti da:\s*([^\n]+)/i), sp=da?(AF_PAESI[da[1].trim().toLowerCase()]||''):'';
   out.numEst=n?n[1]:''; out.dataEst=d?_afData(d[1]):''; out.imponibile=tot?_afNum(tot[1]):''; out.paese=p; out.piva=iva.slice(2);
   const info=nome+' · '+out.numEst+' · '+(tot?eurF(out.imponibile):'');
   const chiedi=m=>({ chiedi:info+' — '+m });
   if(/nota di credito/i.test(t)) return chiedi('nota di credito.');
   if(!iva) return chiedi('il venditore non indica la partita IVA.');
+  // venditore estero con P.IVA italiana + «Inversione contabile»: merce già in Italia → TD19. La guida AdE vuole
+  // l'identificativo ESTERO del venditore, che in fattura non c'è: resta vuoto e il file non si crea finché manca.
+  if(p==='IT' && naz && naz!=='IT' && /inversione contabile/i.test(t) && !/succursale italiana|sede secondaria/i.test(nome)){
+    out.paese=naz; out.piva=''; out.v={ nome, paese:naz, piva:'', indirizzo:corpo.join(', '), comune, nazione:naz, tipo:'TD19', iva:'22', descr:'Merce acquistata su Amazon', mensile:false, pivaIt:iva };
+    return {};
+  }
   if(p==='IT') return (naz==='IT' && /\b(?:22|10|5|4)(?:[.,]0)?\s*%/.test(t) && !/(?:^|\s)0(?:[.,]0)?\s*%/m.test(t)) ? { salta:'italiana', info } : chiedi('partita IVA italiana ma sede estera o senza IVA.');
   if(!AF_UE.includes(p)) return chiedi('venditore fuori dall\'Unione Europea.');
   if(!/articolo 138/i.test(t)) return chiedi('fornitore estero, ma non è indicata la cessione intracomunitaria (forse c\'è IVA estera).');
@@ -16150,7 +16163,7 @@ function _afBozza(l, nomeFile){
   const D=afDati(), f=l.v?Object.assign({},l.fornitore||{id:''},l.v):l.fornitore, oggi=_afOggi(), anno=oggi.slice(0,4);
   const ult=D.fatte.filter(x=>String(x.data).slice(0,4)===anno).sort((a,b)=>b.seq-a.seq)[0], pros=ult?fattNumeroSuccessivo(ult.numero, anno):null;
   return { file:nomeFile||'', fornId:f?f.id:'', nome:f?f.nome:'', paese:f?f.paese:l.paese||'', piva:f?f.piva:l.piva||'', indirizzo:f?f.indirizzo:'', comune:f?f.comune:'', nazione:f?(f.nazione||f.paese):'', tipo:f?f.tipo:'', iva:f?f.iva:'', descr:f?f.descr:'', mensile:f?!!f.mensile:false,
-    numEst:l.numEst||'', dataEst:l.dataEst||'', ricez:oggi, imponibile:l.imponibile===''||l.imponibile==null?'':String(l.imponibile), numero:pros?pros.numeroDoc:'', avvisi:[l.v && l.v.nazione!==l.v.paese?'Il venditore ha sede in '+l.v.nazione+' ma partita IVA '+l.v.paese+': fai confermare al commercialista come indicarlo.':'', l.altraIt?'Nel documento c\'è anche una partita IVA italiana: se è del fornitore, l\'autofattura di solito non serve. Controlla.':'', l.strano && !f?'Il PDF contiene caratteri che non si leggono bene: confronta con attenzione il numero della fattura.':'', l.valuta?'Il documento non sembra in euro: l\'importo va convertito, scrivi quello in EUR.':'', l.ivaEsposta?'Nel documento sembra esserci IVA già addebitata: in quel caso l\'autofattura potrebbe non servire. Controlla prima col commercialista.':'', nomeFile && l.mia===false?'Nel documento non trovo la tua partita IVA: controlla che la fattura sia intestata all\'azienda.':'', nomeFile && !f?'Fornitore nuovo: completa i suoi dati, la prossima volta li ritrovi già scritti.':''].filter(Boolean) };
+    numEst:l.numEst||'', dataEst:l.dataEst||'', ricez:oggi, imponibile:l.imponibile===''||l.imponibile==null?'':String(l.imponibile), numero:pros?pros.numeroDoc:'', avvisi:[l.v && l.v.pivaIt?'Il venditore è estero ma in fattura usa la partita IVA italiana '+l.v.pivaIt+' (inversione contabile). Per l\'autofattura la guida dell\'Agenzia chiede il suo identificativo estero, che qui non c\'è: chiedi al commercialista cosa scrivere.':'', l.v && l.v.nazione!==l.v.paese?'Il venditore ha sede in '+l.v.nazione+' ma partita IVA '+l.v.paese+': fai confermare al commercialista come indicarlo.':'', l.altraIt?'Nel documento c\'è anche una partita IVA italiana: se è del fornitore, l\'autofattura di solito non serve. Controlla.':'', l.strano && !f?'Il PDF contiene caratteri che non si leggono bene: confronta con attenzione il numero della fattura.':'', l.valuta?'Il documento non sembra in euro: l\'importo va convertito, scrivi quello in EUR.':'', l.ivaEsposta?'Nel documento sembra esserci IVA già addebitata: in quel caso l\'autofattura potrebbe non servire. Controlla prima col commercialista.':'', nomeFile && l.mia===false?'Nel documento non trovo la tua partita IVA: controlla che la fattura sia intestata all\'azienda.':'', nomeFile && !f?'Fornitore nuovo: completa i suoi dati, la prossima volta li ritrovi già scritti.':''].filter(Boolean) };
 }
 window.afFile = async function(inp){
   const files=Array.from(inp.files||[]); inp.value=''; if(!files.length) return;
@@ -16159,7 +16172,7 @@ window.afFile = async function(inp){
   for(const f of files){ if(/\.zip$/i.test(f.name)){ try{ tutti.push(...await _afZip(f)); }catch(e){ alert('Non riesco ad aprire «'+f.name+'»: '+((e&&e.message)||e)); } } else tutti.push(f); }
   for(const f of tutti){
     const n=f.name.split('/').pop();
-    if(/\.txt$/i.test(n)){ _afEsiti.push({ t:'chiedi', x:'Ordine '+(f.name.split('/').slice(-2,-1)[0]||'')+' — nessuna fattura: ordine annullato oppure non ancora spedito.' }); continue; }
+    if(/\.txt$/i.test(n)){ _afEsiti.push({ t:'chiedi', x:'Ordine '+(f.name.split('/').slice(-2,-1)[0]||'')+' — Amazon non ha dato la fattura in questo scarico. Se l\'ordine non è annullato riprova più tardi, oppure aprila dalla pagina dell\'ordine.' }); continue; }
     try{
       const D=afDati(), l=afLeggi(await _afTestoPdf(f), D.fornitori), z=l.esito||{};
       if(z.salta==='riepilogo'){   // solo il riepilogo nella cartella dell'ordine = fattura non ancora emessa
@@ -16167,7 +16180,7 @@ window.afFile = async function(inp){
         continue; }
       if(z.salta){ _afEsiti.push({ t:'ok', x:z.info }); continue; }
       if(z.chiedi){ _afEsiti.push({ t:'chiedi', x:n+' · '+z.chiedi }); continue; }
-      const gia=l.numEst && D.fatte.find(x=>_afPivaNorm(x.f.piva)===_afPivaNorm(l.fornitore?l.fornitore.piva:l.piva) && String(x.numEst).toUpperCase()===l.numEst.toUpperCase());
+      const gia=l.numEst && D.fatte.find(x=>(l.v || _afPivaNorm(x.f.piva)===_afPivaNorm(l.fornitore?l.fornitore.piva:l.piva)) && String(x.numEst).toUpperCase()===l.numEst.toUpperCase());
       if(gia){ _afEsiti.push({ t:'gia', x:gia.f.nome+' · '+l.numEst+' — già fatta, n. '+gia.numero }); continue; }
       if(l.numEst && _afCoda.some(c=>c.l.numEst===l.numEst && c.l.piva===l.piva)) continue;
       _afCoda.push({ l, n });
@@ -16192,6 +16205,7 @@ function afControlla(d, fatte){
   const P=String(d.paese||'').toUpperCase(), ue=AF_UE.includes(P), piva=_afPivaNorm(d.piva).replace(new RegExp('^'+P+'(?=.*\\d)'),''), imp=Math.round(_afNum(d.imponibile)*100)/100;
   if(!d.nome||!d.indirizzo||!d.comune) return { errore:'Mancano nome, indirizzo o città del fornitore.' };
   if(!/^[A-Z]{2}$/.test(P)) return { errore:'Il paese del fornitore è la sigla di 2 lettere (es. IE, LU, ES, DE).' };
+  if([d.nome,d.indirizzo,d.comune].some(x=>(fattSanifica(x).match(/\?/g)||[]).length>(String(x).match(/\?/g)||[]).length)) return { errore:'Nome o indirizzo contengono caratteri non latini (es. cinesi) che la fattura elettronica non accetta: riscrivili in lettere latine.' };
   if(d.nazione && !/^[A-Z]{2}$/i.test(d.nazione)) return { errore:'Il paese della sede è la sigla di 2 lettere (es. IE, FR, CN).' };
   if(P==='IT') return { errore:'Il fornitore risulta italiano: l\'autofattura estera non va fatta.' };
   if(!piva) return { errore:'Manca la partita IVA (o l\'identificativo fiscale) del fornitore.' };
