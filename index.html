@@ -591,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: legge Packlink e Anthropic, crea in blocco quelle pronte">v3.99 — 27/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: lista mensile dei documenti da scaricare, con promemoria">v4.00 — 27/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1399,7 +1399,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.99';
+window.APP_VERSION = '4.00';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -16059,6 +16059,58 @@ async function afSalva(fn){
 const _afOggi = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 // entro il 15 del mese dopo la ricezione
 function afEntro(ricez){ const [y,m]=String(ricez).split('-').map(Number); return m===12 ? (y+1)+'-01-15' : y+'-'+String(m+1).padStart(2,'0')+'-15'; }
+// ── Documenti esteri da scaricare ogni mese (v4.00) ──
+// uno = una fattura per mese (o una per addebito, se conta): si spunta da sola quando l'autofattura è fatta. Gli altri si spuntano a mano.
+// conta = gli addebiti si vedono nel Registro. SumUp no: «presso SumUp **Tizio» è un acquisto pagato su un POS SumUp, non una commissione.
+// dopo = il documento del mese esce nei primi giorni di quello dopo. Spunte in fin_autofatture.doc { 'AAAA-MM': { k:{da,il} } }.
+const AF_DOC = [
+  { k:'stripe', nome:'Stripe', re:/stripe/i, da:'2026-11', dopo:5, uno:true, url:'https://dashboard.stripe.com/settings/plans-and-fees/invoice-history', dove:'«Cronologia fatture»: la fattura del mese' },
+  { k:'sumup', nome:'SumUp', re:/sumup/i, da:'2026-11', dopo:5, uno:true, url:'https://me.sumup.com/it-it/reports/download-center', dove:'scegli il mese, poi «Scarica» nel riquadro «Commissioni»' },
+  { k:'paypal', nome:'PayPal', re:/paypal/i, da:'2026-11', dopo:6, url:'https://www.paypal.com/reports/accountStatements', dove:'«Scarica» sulla riga del mese. Caricandolo qui si spunta da solo' },
+  { k:'packlink', nome:'Packlink', re:/auctane|packlink/i, da:'2026-12', dopo:1, url:'https://pro.packlink.it/private/settings/billing/invoices', dove:'tutte quelle del mese: la fattura mensile, l\'abbonamento e gli eventuali extra' },
+  { k:'meta', nome:'Meta (pubblicità)', re:/meta platforms|facebk|facebook/i, da:'2026-12', url:'https://business.facebook.com/billing_hub/payment_activity', dove:'account Steel Head: scegli il mese, poi «Scarica»' },
+  { k:'anthropic', nome:'Anthropic (Claude)', re:/anthropic/i, da:'2026-12', uno:true, conta:true, url:'https://claude.ai/settings/billing', dove:'la «Invoice», non la «Receipt»' },
+  { k:'google', nome:'Google', re:/google/i, da:'2026-12', conta:true, url:'https://payments.google.com/', dove:'la fattura dell\'abbonamento, se c\'è' },
+  { k:'amazon', nome:'Amazon', re:/amazon|amzn/i, da:'2026-12', conta:true, url:'https://www.amazon.it/', dove:'Report ordini → «Scarica documenti», massimo 15 ordini per volta' }
+];
+let _afMese = null;
+function _afDocSegna(cur, mese, k, on){
+  cur.doc=cur.doc||{}; const m=cur.doc[mese]=cur.doc[mese]||{}, em=window.__UTENTE_EMAIL__||'';
+  if(on) m[k]={ da:(typeof UTENTI_NOMI!=='undefined' && UTENTI_NOMI[em]) || em || '—', il:_afOggi() }; else delete m[k];
+}
+// mese dell'operazione: la banca registra le carte anche due giorni dopo, a cavallo del mese
+function _afMeseOp(m){ const x=String(m.descrizione||'').match(/^Operazione\b.{0,40}?\bdel \d{2}\/(\d{2})\/(\d{4})/i); return x ? x[2]+'-'+x[1] : String(m.data||'').slice(0,7); }
+function afDocStato(mese){
+  const D=afDati(), segnati=(D.doc||{})[mese]||{}, mov=load().filter(m=>m.tipo==='Uscita' && _afMeseOp(m)===mese);
+  return AF_DOC.filter(d=>mese>=d.da).map(d=>{
+    const fatte=D.fatte.filter(x=>d.re.test(x.f.nome) && String(x.dataEst).slice(0,7)===mese), add=d.conta ? mov.filter(m=>d.re.test(m.descrizione||'')) : [];
+    const auto=!!d.uno && fatte.length>=Math.max(1, add.length), mano=segnati[d.k]||null;
+    return { d, fatte, add, auto, mano, ok:auto||!!mano };
+  });
+}
+// mesi chiusi con qualcosa da scaricare, dal più vecchio
+function afDocMesi(){ const out=[], fine=_afOggi().slice(0,7); let k='2026-11', g=0; while(k<=fine && g++<240){ out.push(k); const [y,m]=k.split('-').map(Number); k=m===12?(y+1)+'-01':y+'-'+String(m+1).padStart(2,'0'); } return out; }
+function afDocMancanti(){ if(AF_ERR) return []; const ora=_afOggi().slice(0,7); return afDocMesi().filter(k=>k<ora).flatMap(k=>afDocStato(k).filter(s=>!s.ok).map(s=>({ mese:k, s }))); }
+window.afDocMese = function(k){ _afMese=k; renderAutofatture(); };
+window.afDocSpunta = async function(k,on){ const mese=_afMese; await afSalva(cur=>{ _afDocSegna(cur, mese, k, on); }); renderAutofatture(); scadAvviso(); };
+function _afDocCard(){
+  const mesi=afDocMesi(), ora=_afOggi().slice(0,7), man=afDocMancanti();
+  if(!_afMese || !mesi.includes(_afMese)) _afMese=man.length?man[0].mese:mesi[mesi.length-1];
+  const st=afDocStato(_afMese), aperto=_afMese>=ora;
+  const opz=mesi.slice().reverse().map(k=>{ const n=man.filter(x=>x.mese===k).length; return `<option value="${k}" ${k===_afMese?'selected':''}>${esc(scadNomeMese(k))}${k>=ora?' · in corso':n?' · mancano '+n:' ✓'}</option>`; }).join('');
+  const righe=st.map(s=>{ const d=s.d, note=[];
+    if(s.auto) note.push('✓ autofattura '+s.fatte.map(x=>x.numero).join(', '));
+    else { if(s.mano) note.push('✓ '+s.mano.da+' il '+fmtDate(s.mano.il)); if(s.fatte.length) note.push(s.fatte.length+(s.fatte.length===1?' autofattura fatta':' autofatture fatte')); }
+    if(d.conta && !s.ok) note.push(s.add.length ? s.add.length+(s.add.length===1?' addebito':' addebiti')+' nel Registro, '+eurF(s.add.reduce((t,m)=>t+(Number(m.lordo)||0),0)) : 'nessun addebito nel Registro finora');
+    if(aperto && d.dopo && !s.ok) note.push('esce a inizio mese prossimo, circa dal '+d.dopo);
+    return `<div style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border2)">
+      <input type="checkbox" aria-label="${esc(d.nome)}" ${s.ok?'checked':''} ${s.auto?'disabled':''} onchange="afDocSpunta('${d.k}',this.checked)" style="width:22px;height:22px;flex:0 0 22px;margin-top:1px">
+      <span style="flex:1;min-width:0"><b style="font-size:14px;${s.ok?'color:var(--ink3)':''}">${esc(d.nome)}</b><br><span style="font-size:12px;color:var(--ink2)">${esc(d.dove)}</span>${note.length?`<br><span style="font-size:11.5px;color:var(--ink3)">${esc(note.join(' · '))}</span>`:''}</span>
+      <a class="btn btn-sm" href="${d.url}" target="_blank" rel="noopener" style="flex:0 0 auto;text-decoration:none">Apri ↗</a></div>`; }).join('');
+  return `<div class="card" style="margin-bottom:12px"><div class="form-section-title">Documenti da scaricare</div>
+    <select onchange="afDocMese(this.value)" style="width:100%;max-width:280px;margin-bottom:4px">${opz}</select>
+    ${righe}<div style="font-size:12px;color:var(--ink3);margin-top:8px">Se un mese un documento non c'è, spuntalo lo stesso. Stripe, SumUp e Anthropic si spuntano da soli quando fai l'autofattura.</div></div>`;
+}
 const _afPivaNorm = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const _afMESI = {gen:1,mag:5,giu:6,lug:7,ago:8,set:9,ott:10,dic:12,gennaio:1,january:1,jan:1,febbraio:2,february:2,feb:2,marzo:3,march:3,mar:3,aprile:4,april:4,apr:4,maggio:5,may:5,giugno:6,june:6,jun:6,luglio:7,july:7,jul:7,agosto:8,august:8,aug:8,settembre:9,september:9,sep:9,sept:9,ottobre:10,october:10,oct:10,novembre:11,november:11,nov:11,dicembre:12,december:12,dec:12};
 function _afData(s){
@@ -16078,7 +16130,9 @@ function afLeggi(testo, fornitori){
   out.fornitore = fornitori.concat(AF_NOTI).find(f=>f.piva && tn.includes(_afPivaNorm(f.paese+f.piva))) || null;
   if(!out.fornitore){ const m=[...t.matchAll(/\b([A-Z]{2})[ ]?((?=[A-Z0-9]*\d)[A-Z0-9]{8,12})\b/g)].find(x=>AF_UE.includes(x[1]) && (x[2].match(/\d/g)||[]).length>=7); if(m){ out.paese=m[1]==='EL'?'GR':m[1]; out.piva=m[2]; } }
   if(/codice conto commerciante/i.test(t) && /estratto conto/i.test(t)){ const x=t.match(/tariffe\s*-?([\d.]*\d,\d{2})/i)||t.match(/tariffa pagamento\s*-?([\d.]*\d,\d{2})/i);
-    out.esito={ chiedi:'estratto conto PayPal: non è una fattura.'+(x?' Commissioni del mese: '+x[1]+' €.':'')+' Chiedi al commercialista se basta come documento.' }; return out; }
+    out.esito={ chiedi:'estratto conto PayPal: non è una fattura.'+(x?' Commissioni del mese: '+x[1]+' €.':'')+' Chiedi al commercialista se basta come documento.' };
+    const p=t.match(/\b\d{2}\/(\d{2})\/(\d{2})\s*-\s*\d{2}\/(\d{2})\/(\d{2})\b/); if(p && p[1]===p[3] && p[2]===p[4]) out.esito.doc={ k:'paypal', mese:'20'+p[2]+'-'+p[1] };
+    return out; }
   if(/receipt number/i.test(t)){ out.esito={ chiedi:'è una ricevuta di pagamento («Receipt»): serve la fattura («Invoice»).' }; return out; }
   const az=_afAmazon(t, out); if(az){ out.esito=az; return out; }
   const pi=[...t.matchAll(/\bIT\s?(\d{11})\b/g)].map(x=>x[1]).find(x=>x!==mia); if(pi && !out.fornitore) out.altraIt=true;
@@ -16095,7 +16149,7 @@ function afLeggi(testo, fornitori){
   }
   if(out.fornitore && _afPivaNorm(out.fornitore.piva)==='B83357863'){   // Packlink: tabella «Numero Fattura · Data di Emissione · Valuta»
     if(/nota di credito|rettific|abono/i.test(t)){ out.esito={ chiedi:'Packlink — nota di credito o rettifica.' }; return out; }
-    const x=t.match(/\b(ES[A-Z]*\d{2}[A-Z]{2}\d{6,})\s+(\d{2}-\d{2}-\d{4})\s+EUR/); if(x){ out.numEst=x[1]; out.dataEst=_afData(x[2]); }
+    const x=t.match(/\b(ES[A-Z]*\d{2}[A-Z]{2,3}\d{6,})\s+(\d{2}-\d{2}-\d{4})\s+EUR/); if(x){ out.numEst=x[1]; out.dataEst=_afData(x[2]); }
     v=imp(/totale\s*\(imp\.?\s*escl\.?\)\s*([\d.,]+)/i); if(!/totale imposte\s*0\s*%/i.test(t)) out.ivaEsposta=true;
   }
   if(out.fornitore && _afPivaNorm(out.fornitore.piva)==='3206488LH'){   // Stripe: numero, data e totale riconosciuti dalla forma, l'impaginazione li separa dalle etichette
@@ -16186,7 +16240,7 @@ function _afBozza(l, nomeFile){
 window.afFile = async function(inp){
   const files=Array.from(inp.files||[]); inp.value=''; if(!files.length) return;
   const st=document.getElementById('af-stato'); if(st) st.textContent='Leggo '+files.length+(files.length===1?' documento…':' documenti…');
-  const tutti=[]; _afEsiti=[];
+  const tutti=[], docs=[]; _afEsiti=[];
   for(const f of files){ if(/\.zip$/i.test(f.name)){ try{ tutti.push(...await _afZip(f)); }catch(e){ alert('Non riesco ad aprire «'+f.name+'»: '+((e&&e.message)||e)); } } else tutti.push(f); }
   for(const f of tutti){
     const n=f.name.split('/').pop();
@@ -16197,6 +16251,7 @@ window.afFile = async function(inp){
         const dir=f.name.includes('/')?f.name.replace(/[^\/]*$/,''):''; if(!dir || !tutti.some(g=>g!==f && g.name.startsWith(dir) && /\.pdf$/i.test(g.name))) _afEsiti.push({ t:'chiedi', x:'Ordine '+n.replace(/\.pdf$/i,'')+' — c\'è solo il riepilogo, manca la fattura: di solito arriva dopo la spedizione.' });
         continue; }
       if(z.salta){ _afEsiti.push({ t:'ok', x:z.info }); continue; }
+      if(z.doc) docs.push(z.doc);
       if(z.chiedi){ _afEsiti.push({ t:'chiedi', x:n+' · '+z.chiedi }); continue; }
       const gia=l.numEst && D.fatte.find(x=>(l.v || _afPivaNorm(x.f.piva)===_afPivaNorm(l.fornitore?l.fornitore.piva:l.piva)) && String(x.numEst).toUpperCase()===l.numEst.toUpperCase());
       if(gia){ _afEsiti.push({ t:'gia', x:gia.f.nome+' · '+l.numEst+' — già fatta, n. '+gia.numero }); continue; }
@@ -16204,7 +16259,9 @@ window.afFile = async function(inp){
       _afCoda.push({ l, n });
     }catch(e){ _afEsiti.push({ t:'chiedi', x:n+' — non riesco a leggerlo: '+((e&&e.message)||e) }); }
   }
+  if(docs.length) await afSalva(cur=>{ docs.forEach(d=>_afDocSegna(cur, d.mese, d.k, true)); });
   if(!_afD) _afProssima(); else renderAutofatture();
+  scadAvviso();
 };
 function _afProssima(){ const x=_afCoda.shift(); _afD = x ? _afBozza(x.l, x.n) : null; renderAutofatture(); }
 window.afManuale = function(){ _afD=_afBozza({},''); renderAutofatture(); };
@@ -16288,7 +16345,7 @@ window.afCreaTutte = async function(){
   let righe=[];
   const ok=await afSalva(cur=>{ righe=[]; for(const o of p.ok){ const c=afControlla(o.d, cur.fatte); if(c.errore) return 'Mi fermo senza creare niente. '+o.d.numEst+': '+c.errore; righe.push(_afRiga(cur, o.d, c)); } });
   if(!ok) return;
-  const prima=p.no.find(e=>!e.x); _afCoda=p.no.filter(e=>e.x).map(e=>e.x); if(prima){ _afD=prima.d; _afD.numero=''; renderAutofatture(); } else _afProssima();
+  const prima=p.no.find(e=>!e.x); _afCoda=p.no.filter(e=>e.x).map(e=>e.x); if(prima){ _afD=prima.d; _afD.numero=''; renderAutofatture(); } else _afProssima(); scadAvviso();
   for(const r of righe){ _afScarica(r); await new Promise(z=>setTimeout(z,350)); }
 };
 window.afCrea = async function(){
@@ -16299,15 +16356,14 @@ window.afCrea = async function(){
     const c2=afControlla(d, cur.fatte); if(c2.errore) return c2.errore;   // qualcun altro può averla appena fatta
     riga=_afRiga(cur, d, c2);
   });
-  if(!ok) return; _afScarica(riga); _afProssima();
+  if(!ok) return; _afScarica(riga); _afProssima(); scadAvviso();
 };
 window.afRiscarica = function(id){ const x=afDati().fatte.find(y=>y.id===id); if(x) _afScarica(x); };
 window.afCaricata = async function(id,on){ await afSalva(c=>{ const x=c.fatte.find(y=>y.id===id); if(x) x.caricata=!!on; }); renderAutofatture(); };
 window.afElimina = async function(id){ const x=afDati().fatte.find(y=>y.id===id); if(!x) return; if(x.caricata){ alert('È segnata come caricata su Aruba: non si elimina.'); return; }
-  if(!confirm('Eliminare l\'autofattura '+x.numero+'?\n\nFallo SOLO se il file non è stato inviato da Aruba. Il numero torna libero.')) return; await afSalva(c=>{ c.fatte=c.fatte.filter(y=>y.id!==id || y.caricata); }); renderAutofatture(); };
+  if(!confirm('Eliminare l\'autofattura '+x.numero+'?\n\nFallo SOLO se il file non è stato inviato da Aruba. Il numero torna libero.')) return; await afSalva(c=>{ c.fatte=c.fatte.filter(y=>y.id!==id || y.caricata); }); renderAutofatture(); scadAvviso(); };
 function renderAutofatture(){
-  const root=document.getElementById('fin-af'); if(!root) return; const D=afDati(), d=_afD, oggi=_afOggi(), mese=oggi.slice(0,7);
-  const mancano=D.fornitori.filter(f=>f.mensile && !D.fatte.some(x=>x.f.id===f.id && String(x.ricez).slice(0,7)===mese));
+  const root=document.getElementById('fin-af'); if(!root) return; const D=afDati(), d=_afD, oggi=_afOggi();
   const inp=(k,l,o='')=>`<div class="form-group" style="flex:1 1 160px;min-width:0"><label>${l}</label><input ${o.includes('type=')?'':'type="text"'} value="${esc(d[k])}" ${o} onchange="afCampo('${k}',this.value)" style="width:100%"></div>`;
   const sel=(k,l,op)=>`<div class="form-group" style="flex:1 1 160px;min-width:0"><label>${l}</label><select onchange="afCampo('${k}',this.value)" style="width:100%"><option value="">— scegli —</option>${op.map(([v,t])=>`<option value="${v}" ${d[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select></div>`;
   let form='';
@@ -16318,7 +16374,7 @@ function renderAutofatture(){
     ${rg(inp('indirizzo','Indirizzo')+inp('comune','Città')+inp('nazione','Paese della sede','maxlength="2"')+inp('descr','Descrizione'))}
     ${rg(inp('numEst','N. fattura estera')+inp('dataEst','Data fattura estera','type="date"')+inp('ricez','Ricevuta il','type="date"')+inp('imponibile','Importo in € senza IVA','inputmode="decimal"'))}
     ${rg(sel('tipo','Tipo',[['TD17','TD17 · servizi'],['TD18','TD18 · merce da paese UE'],['TD19','TD19 · merce già in Italia']])+sel('iva','IVA',[['22','22%'],['N4','Esente N4 (commissioni di pagamento)']])+inp('numero','N. autofattura','placeholder="deciso col commercialista"'))}
-    <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin:4px 0 8px"><input type="checkbox" style="width:auto" ${d.mensile?'checked':''} onchange="afCampo('mensile',this.checked)"> Arriva ogni mese: avvisami se manca</label>
+    <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin:4px 0 8px"><input type="checkbox" style="width:auto" ${d.mensile?'checked':''} onchange="afCampo('mensile',this.checked)"> Arriva ogni mese</label>
     <div id="af-riep" style="font-size:12px;color:var(--ink2);margin-bottom:8px">${_afRiepilogo()}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="afCrea()">Crea e scarica XML</button>${_afCoda.length?`<button class="btn btn-sm" onclick="afCreaTutte()">Crea tutte quelle pronte (fino a ${_afCoda.length+1})</button>`:''}<button class="btn btn-ghost btn-sm" onclick="afAnnulla()">${_afCoda.length?'Salta':'Annulla'}</button></div></div>`; }
   const righe=D.fatte.slice().sort((a,b)=>b.data.localeCompare(a.data)||b.seq-a.seq).map(x=>{ const sc=afEntro(x.ricez), tardi=!x.caricata&&sc<oggi; return `<div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--border);font-size:13px"><b class="text-mono">${esc(x.numero)}</b><span>${fmtDate(x.data)}</span><span>${x.tipo}</span><span style="flex:1 1 150px;min-width:0">${esc(x.f.nome)} · ${esc(x.numEst)}</span><span class="text-mono">${eurF(x.imponibile)}${x.imposta?' + IVA '+eurF(x.imposta):''}</span>
@@ -16329,8 +16385,8 @@ function renderAutofatture(){
   root.innerHTML=`${AF_ERR?'<div class="alert alert-amber" style="display:block">Autofatture non lette dal cloud: ricarica la pagina.</div>':''}
     <div class="card" style="margin-bottom:12px"><div style="font-size:13px;margin-bottom:8px">Carica i PDF delle fatture estere: leggo i dati, tu li controlli e scarichi il file XML da caricare su Aruba. <b>Da qui non parte nessun invio.</b></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label class="btn btn-primary btn-sm" style="cursor:pointer">📄 Carica PDF o ZIP<input type="file" accept="application/pdf,.pdf,.zip,application/zip" multiple style="display:none" onchange="afFile(this)"></label><button class="btn btn-sm" onclick="afManuale()">Scrivi a mano</button><span id="af-stato" style="font-size:12px;color:var(--ink3)"></span></div>
-    ${mancano.length?`<div style="font-size:12px;color:var(--amber);margin-top:8px">Questo mese manca ancora: <b>${mancano.map(f=>esc(f.nome)).join(', ')}</b></div>`:''}</div>
-    ${esiti}${form}<div class="card"><div class="form-section-title">Autofatture create</div>${righe||'<div style="font-size:13px;color:var(--ink3)">Ancora nessuna.</div>'}</div>`;
+    </div>
+    ${esiti}${form}${AF_ERR?'':_afDocCard()}<div class="card"><div class="form-section-title">Autofatture create</div>${righe||'<div style="font-size:13px;color:var(--ink3)">Ancora nessuna.</div>'}</div>`;
 }
 let _scadMese = null, _scadEdit = false;
 // avviso in cima al Registro + numero sulla scheda
@@ -16341,9 +16397,12 @@ function scadAvviso(){
   let tot=0, scadute=0, primo=null;
   scadMesi().filter(k=>k<=rif).forEach(k=>{ scadMancanti(k).forEach(v=>{ tot++; const d=scadEntro(k,v.entro); if(d<new Date(oggi.getFullYear(),oggi.getMonth(),oggi.getDate())) scadute++; if(!primo||d<primo.d) primo={d,k}; }); });
   tab.innerHTML = 'Scadenze'+(tot?` <span style="background:${scadute?'var(--red,#B3261E)':'var(--accent)'};color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:2px">${tot}</span>`:'');
+  const doc=afDocMancanti(), taf=document.getElementById('fin-t-af');
+  if(taf) taf.innerHTML='Autofatture'+(doc.length?` <span style="background:var(--accent);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:2px">${doc.length}</span>`:'');
+  const avDoc = doc.length && TAB!=='af' ? `<div class="fin-note" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center"><span style="flex:1 1 220px">📥 <b>Documenti esteri da scaricare:</b> ${esc([...new Set(doc.map(x=>x.mese))].map(k=>scadNomeMese(k)+' ('+doc.filter(x=>x.mese===k).map(x=>x.s.d.nome).join(', ')+')').join(' · '))}</span><button class="btn btn-sm" onclick="finTab('af')">Apri</button></div>` : '';
   const mostra = tot && (scadute || g<=15 || g>=25);
-  if(!mostra || TAB==='scad'){ box.innerHTML=''; return; }
-  box.innerHTML = `<div class="fin-note" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;${scadute?'background:#FCE8E6;border-color:rgba(179,38,30,.3);color:#8C1D18':''}">
+  if(!mostra || TAB==='scad'){ box.innerHTML=avDoc; return; }
+  box.innerHTML = avDoc+`<div class="fin-note" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;${scadute?'background:#FCE8E6;border-color:rgba(179,38,30,.3);color:#8C1D18':''}">
     <span style="flex:1 1 220px">📋 <b>Scadenze di fine mese:</b> ${tot} da fare${scadute?` · <b>${scadute} scadute</b>`:''}${primo?` · la prima entro il ${_scDmy(primo.d)} (${esc(scadNomeMese(primo.k))})`:''}</span>
     <button class="btn btn-sm" onclick="finTab('scad')">Apri</button></div>`;
 }
