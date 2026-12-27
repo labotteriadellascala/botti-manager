@@ -16129,7 +16129,8 @@ async function _afZip(file){
 const AF_PAESI = { francia:'FR', spagna:'ES', germania:'DE', polonia:'PL', 'repubblica ceca':'CZ', cechia:'CZ', 'paesi bassi':'NL', olanda:'NL', belgio:'BE', austria:'AT', svezia:'SE', irlanda:'IE', lussemburgo:'LU', slovacchia:'SK', italia:'IT' };
 function _afAmazon(t, out){
   if(/questa non è una fattura/i.test(t)) return { salta:'riepilogo' };
-  const bl=t.match(/\[\[VENDITORE\]\]\n([\s\S]*?)\n\[\[FINE\]\]/); if(!bl || !/amazon\.[a-z.]+\/contact-us/i.test(t)) return null;
+  const bl=t.match(/\[\[VENDITORE\]\]\n([\s\S]*?)\n\[\[FINE\]\]/); const az=/amazon\.[a-z.]+\/contact-us/i.test(t); if(!az) return null;
+  if(!bl) return { chiedi:'documento Amazon con un\'impaginazione che non conosco: aprilo e controllalo.' };
   const righe=bl[1].split('\n'), iva=(righe.find(x=>/^P\. ?IVA/.test(x))||'').replace(/^P\. ?IVA\s*/,'').replace(/[^A-Z0-9]/gi,'').toUpperCase(), corpo=righe.filter(x=>!/^P\. ?IVA/.test(x));
   const ult=corpo.length>2?corpo.pop().trim():'', naz=/^[A-Z]{2}$/.test(ult)?ult:(AF_PAESI[ult.toLowerCase()]||''), nome=corpo.shift()||'', comune=corpo.pop()||'', p=iva.slice(0,2);
   const n=t.match(/numero fattura\s+([A-Z0-9\-]+)/i), d=t.match(/data di fatturazione[^\n]*?(\d{1,2}\s+[a-z]+\s+\d{4})/i), tot=t.match(/totale da pagare\s*€?\s*([\d.,]+)/i), da=t.match(/beni spediti da:\s*([^\n]+)/i), sp=da?(AF_PAESI[da[1].trim().toLowerCase()]||''):'';
@@ -16138,7 +16139,7 @@ function _afAmazon(t, out){
   const chiedi=m=>({ chiedi:info+' — '+m });
   if(/nota di credito/i.test(t)) return chiedi('nota di credito.');
   if(!iva) return chiedi('il venditore non indica la partita IVA.');
-  if(p==='IT') return (naz==='IT' && /(?:22|10|4)[.,]?0?\s*%/.test(t)) ? { salta:'italiana', info } : chiedi('partita IVA italiana ma sede estera o senza IVA.');
+  if(p==='IT') return (naz==='IT' && /\b(?:22|10|5|4)(?:[.,]0)?\s*%/.test(t) && !/(?:^|\s)0(?:[.,]0)?\s*%/m.test(t)) ? { salta:'italiana', info } : chiedi('partita IVA italiana ma sede estera o senza IVA.');
   if(!AF_UE.includes(p)) return chiedi('venditore fuori dall\'Unione Europea.');
   if(!/articolo 138/i.test(t)) return chiedi('fornitore estero, ma non è indicata la cessione intracomunitaria (forse c\'è IVA estera).');
   if(!sp || sp==='IT') return chiedi(sp?'merce già in Italia: potrebbe essere un TD19.':'non è chiaro da dove è partita la merce.');
@@ -16165,7 +16166,7 @@ window.afFile = async function(inp){
         const dir=f.name.includes('/')?f.name.replace(/[^\/]*$/,''):''; if(!dir || !tutti.some(g=>g!==f && g.name.startsWith(dir) && /\.pdf$/i.test(g.name))) _afEsiti.push({ t:'chiedi', x:'Ordine '+n.replace(/\.pdf$/i,'')+' — c\'è solo il riepilogo, manca la fattura: di solito arriva dopo la spedizione.' });
         continue; }
       if(z.salta){ _afEsiti.push({ t:'ok', x:z.info }); continue; }
-      if(z.chiedi){ _afEsiti.push({ t:'chiedi', x:z.chiedi }); continue; }
+      if(z.chiedi){ _afEsiti.push({ t:'chiedi', x:n+' · '+z.chiedi }); continue; }
       const gia=l.numEst && D.fatte.find(x=>_afPivaNorm(x.f.piva)===_afPivaNorm(l.fornitore?l.fornitore.piva:l.piva) && String(x.numEst).toUpperCase()===l.numEst.toUpperCase());
       if(gia){ _afEsiti.push({ t:'gia', x:gia.f.nome+' · '+l.numEst+' — già fatta, n. '+gia.numero }); continue; }
       if(l.numEst && _afCoda.some(c=>c.l.numEst===l.numEst && c.l.piva===l.piva)) continue;
