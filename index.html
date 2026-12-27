@@ -591,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Registro: scheda Autofatture, dal PDF della fattura estera al file XML per Aruba">v3.95 — 26/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: legge da solo anche le fatture di Meta">v3.96 — 27/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -1399,7 +1399,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '3.95';
+window.APP_VERSION = '3.96';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -16036,6 +16036,8 @@ async function _scadSalva(fn){
 // Dati in impostazioni 'fin_autofatture': { fornitori:[…], fatte:[…] }. Niente viene inviato da qui.
 const AF_UE = ['AT','BE','BG','CY','CZ','DE','DK','EE','EL','GR','ES','FI','FR','HR','HU','IE','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK'];
 const AF_NATURE = { N4:'Esente art. 10 DPR 633/72' };
+// fornitori già riconosciuti dal PDF anche se non ancora salvati (v3.96)
+const AF_NOTI = [{ id:'', nome:'Meta Platforms Ireland Limited', paese:'IE', piva:'9692928F', indirizzo:'Merrion Road', comune:'Dublin 4 D04 X2K5', tipo:'TD17', iva:'22', descr:'Inserzioni pubblicitarie Meta', mensile:true }];
 let AF = null, AF_ERR = false, _afCoda = [], _afD = null;
 function afBase(){ return { fornitori:[{ id:'af_sumup', nome:'SumUp Limited', paese:'IE', piva:'9813461A', indirizzo:'Block 8, Harcourt Centre, Charlotte Way', comune:'Dublin D02 K580', tipo:'TD17', iva:'N4', descr:'Commissioni sulle transazioni', mensile:true }], fatte:[] }; }
 function afDati(){ return (AF && Array.isArray(AF.fornitori) && Array.isArray(AF.fatte)) ? AF : afBase(); }
@@ -16054,7 +16056,7 @@ const _afOggi = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.
 // entro il 15 del mese dopo la ricezione
 function afEntro(ricez){ const [y,m]=String(ricez).split('-').map(Number); return m===12 ? (y+1)+'-01-15' : y+'-'+String(m+1).padStart(2,'0')+'-15'; }
 const _afPivaNorm = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-const _afMESI = {gennaio:1,january:1,jan:1,febbraio:2,february:2,feb:2,marzo:3,march:3,mar:3,aprile:4,april:4,apr:4,maggio:5,may:5,giugno:6,june:6,jun:6,luglio:7,july:7,jul:7,agosto:8,august:8,aug:8,settembre:9,september:9,sep:9,sept:9,ottobre:10,october:10,oct:10,novembre:11,november:11,nov:11,dicembre:12,december:12,dec:12};
+const _afMESI = {gen:1,mag:5,giu:6,lug:7,ago:8,set:9,ott:10,dic:12,gennaio:1,january:1,jan:1,febbraio:2,february:2,feb:2,marzo:3,march:3,mar:3,aprile:4,april:4,apr:4,maggio:5,may:5,giugno:6,june:6,jun:6,luglio:7,july:7,jul:7,agosto:8,august:8,aug:8,settembre:9,september:9,sep:9,sept:9,ottobre:10,october:10,oct:10,novembre:11,november:11,nov:11,dicembre:12,december:12,dec:12};
 function _afData(s){
   s=String(s||''); let m; const iso=(y,mm,g)=>(mm>=1&&mm<=12&&g>=1&&g<=31)?y+'-'+String(mm).padStart(2,'0')+'-'+String(g).padStart(2,'0'):'';
   if(m=s.match(/(\d{4})-(\d{2})-(\d{2})/)) return iso(m[1],+m[2],+m[3]);
@@ -16069,16 +16071,19 @@ function afLeggi(testo, fornitori){
   // nel PDF di SumUp il trattino è un carattere «privato» (U+E088): tra due lettere/cifre vale «-»
   const strano=/[A-Z0-9][\uE000-\uF8FF][A-Z0-9]/i.test(String(testo||''));
   const t=String(testo||'').replace(/([A-Z0-9])[\uE000-\uF8FF](?=[A-Z0-9])/gi,'$1-').replace(/[\uE000-\uF8FF]/g,' ').replace(/[\u2010-\u2015\u2212]/g,'-'), tn=_afPivaNorm(t), mia=FATT_CONFIG.partitaIva, out={ numEst:'', dataEst:'', imponibile:'', fornitore:null, paese:'', piva:'', valuta:'', ivaEsposta:false, strano, mia:tn.includes(mia) };
-  out.fornitore = fornitori.find(f=>f.piva && tn.includes(_afPivaNorm(f.paese+f.piva))) || null;
+  out.fornitore = fornitori.concat(AF_NOTI).find(f=>f.piva && tn.includes(_afPivaNorm(f.paese+f.piva))) || null;
   if(!out.fornitore){ const m=[...t.matchAll(/\b([A-Z]{2})[ ]?((?=[A-Z0-9]*\d)[A-Z0-9]{8,12})\b/g)].find(x=>AF_UE.includes(x[1]) && (x[2].match(/\d/g)||[]).length>=7); if(m){ out.paese=m[1]==='EL'?'GR':m[1]; out.piva=m[2]; } }
-  let m=t.match(/(?:numero\s+(?:della\s+)?fattura|numero\s+documento|fattura\s+n(?:\.|°|umero)|invoice\s+(?:number|no\.?|#)|document\s+number)\s*:?\s*([A-Z0-9][A-Z0-9\-\/_.]*\d[A-Z0-9\-\/_.]*)/i);
+  let m=t.match(/(?:num(?:ero|\.)\s*(?:della\s+)?fattura|numero\s+documento|fattura\s+n(?:\.|°|umero)|invoice\s+(?:number|no\.?|#)|document\s+number)\s*:?\s*([A-Z0-9][A-Z0-9\-\/_.]*\d[A-Z0-9\-\/_.]*)/i);
   if(m) out.numEst=m[1].replace(/[.\-\/_]+$/,'');
-  m=t.match(/(?:data\s+(?:della\s+)?fattura|data\s+di\s+emissione|invoice\s+date|date\s+of\s+issue|issue\s+date|(?:^|\n)\s*data)\s*:?\s*([^\n]{6,40})/i);
+  m=t.match(/(?:data\s+(?:della\s+|pagamento\/)?fattura|data\s+di\s+emissione|invoice\s+date|date\s+of\s+issue|issue\s+date|(?:^|\n)\s*data)\s*:?\s*([^\n]{6,40})/i);
   if(m) out.dataEst=_afData(m[1]);
   const imp=r=>{ const x=t.match(r); return x?_afNum(x[1]):NaN; };
   let v=imp(/commissione\s+sumup\s*(?:€|EUR)?\s*([\d.,]+)/i);
   if(!isFinite(v)) v=imp(/(?:^|\n)\s*(?:subtotal|subtotale|imponibile|totale\s+imponibile|total\s+excl[^\n\d€]*|taxable\s+amount)\s*:?\s*(?:€|EUR)?\s*([\d.,]+)/i);
   if(!isFinite(v)) v=imp(/(?:^|\n)\s*(?:totale|total|amount\s+due|importo\s+totale)\s*:?\s*(?:€|EUR)?\s*([\d.,]+)/i);
+  if(out.fornitore && _afPivaNorm(out.fornitore.piva)==='9692928F'){   // Meta: il totale comprende i «Supplementi locali», che fanno parte del prezzo
+    v=imp(/pagamento\s+effettuato[^\d]{0,60}([\d.,]+)/i); const x=t.match(/data\s+pagamento\/fattura[\s\S]{0,120}?(\d{1,2}\s+[a-z]{3,9}\s+\d{4})/i); if(x) out.dataEst=_afData(x[1]);
+  }
   if(isFinite(v)) out.imponibile=v;
   if(/(US\$|\bUSD\b|\bGBP\b|£|\$\s?\d)/.test(t) && !/€|\bEUR\b/.test(t)) out.valuta='altra';
   out.ivaEsposta = /\b(?:iva|vat|tva|iva\/vat)\s*\(?\s*(?:2[0-5]|1\d)(?:[.,]\d+)?\s*%/i.test(t);
