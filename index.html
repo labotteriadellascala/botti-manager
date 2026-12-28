@@ -591,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Autofatture: lista mensile dei documenti da scaricare, con promemoria">v4.00 — 27/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Backup completo con la contabilità, salvataggio automatico, ripristino del Registro">v4.01 — 28/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -684,9 +684,9 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
   <button class="btn btn-sm" onclick="apriPromemoriaLibero()" title="Nuovo promemoria" style="margin-left:8px;border-color:var(--border2);color:var(--ink2);font-size:12px;gap:4px">
     <span style="font-size:14px;line-height:1">🔔</span><span>Promemoria</span>
   </button>
-  <button class="btn btn-sm" onclick="esportaDati()" title="Scarica backup dati" style="margin-left:8px;border-color:var(--border2);color:var(--ink2);font-size:12px;gap:4px">
+  <button class="btn btn-sm" onclick="bkPremi()" title="Fai il backup adesso" style="margin-left:8px;border-color:var(--border2);color:var(--ink2);font-size:12px;gap:4px">
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-    <span>Backup</span>
+    <span id="bk-testo">Backup</span>
   </button>
 </div>
 <div class="content">
@@ -948,19 +948,23 @@ td.fin-in{color:var(--green);font-weight:500}
     <p id="imp-popup-backup" style="font-size:12px;color:var(--ink2);margin-top:4px"></p>
   </div>
   <div class="card">
-    <div class="card-title">Esporta / Importa dati</div>
-    <p style="font-size:13px;color:var(--ink2);margin-bottom:16px">Trasferisci tutti i dati (canali, prodotti, materiali, ordini, accessori) su un altro dispositivo o browser.</p>
+    <div class="card-title">Backup</div>
+    <p style="font-size:13px;color:var(--ink2);margin-bottom:12px">Contiene ordini, clienti, prodotti, materiali, lead, preventivi, fatture, costificazioni, ordini fornitore e timbrature. La contabilità del Registro c'è solo nel backup fatto da Andrea. Non contiene foto e PDF allegati, né password e chiavi.</p>
     <div style="display:flex;flex-direction:column;gap:10px">
-      <div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:14px 16px">
-        <div style="font-size:13px;font-weight:500;color:var(--green);margin-bottom:4px">📤 Esporta dal PC</div>
-        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Scarica un file con tutti i tuoi dati da trasferire sul telefono.</div>
-        <button class="btn" onclick="esportaDati()" style="background:var(--green);color:#fff;border-color:var(--green)">Scarica backup dati</button>
+      <div style="border:1px solid var(--border2);border-radius:var(--radius);padding:14px 16px">
+        <div style="font-size:13px;font-weight:500;margin-bottom:6px">💾 Salvataggio automatico</div>
+        <div id="bk-auto"></div>
       </div>
-      <div style="background:var(--blue-bg);border:1px solid var(--blue);border-radius:var(--radius);padding:14px 16px">
-        <div style="font-size:13px;font-weight:500;color:var(--blue);margin-bottom:4px">📥 Importa sul mobile</div>
-        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Carica il file di backup scaricato dal PC. <strong>Attenzione:</strong> sovrascrive i dati esistenti su questo dispositivo.</div>
+      <div style="background:var(--green-bg);border:1px solid var(--green);border-radius:var(--radius);padding:14px 16px">
+        <div style="font-size:13px;font-weight:500;color:var(--green);margin-bottom:4px">📤 Scarica un file</div>
+        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Una copia completa di adesso. Contiene dati dei clienti: tienila in un posto sicuro.</div>
+        <button class="btn" onclick="esportaDati()" style="background:var(--green);color:#fff;border-color:var(--green)">Scarica backup</button>
+      </div>
+      <div style="border:1px solid var(--red);border-radius:var(--radius);padding:14px 16px">
+        <div style="font-size:13px;font-weight:500;color:var(--red);margin-bottom:4px">📥 Ripristina ordini e prodotti da un file</div>
+        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px"><strong>Solo in emergenza:</strong> cancella e riscrive ordini, clienti, prodotti e materiali online. Per il Registro usa «Ripristina Registro» nel Resoconto.</div>
         <input type="file" id="import-file" accept=".json" style="display:none" onchange="importaDati(this)">
-        <button class="btn" onclick="document.getElementById('import-file').click()" style="background:var(--blue);color:#fff;border-color:var(--blue)">Carica file backup</button>
+        <button class="btn" onclick="document.getElementById('import-file').click()">Carica file backup</button>
       </div>
     </div>
     <div id="import-status" style="margin-top:10px;display:none"></div>
@@ -1399,7 +1403,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '4.00';
+window.APP_VERSION = '4.01';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3994,7 +3998,7 @@ function canaleIcon(c) {
 
 // ─── IMPOSTAZIONI / CANALI ────────────────────────────────────────────────────
 function renderImpostazioni() {
-  _popupRenderImp();
+  _bkMostra();
   if(!document.getElementById('pl-imballi')) plRenderImp();   // una volta sola: non azzera le misure in corso di modifica
   // Email dell'account loggato nella card Account (già letta all'avvio in __UTENTE_EMAIL__)
   const _accEl = document.getElementById('imp-account-email');
@@ -12897,20 +12901,101 @@ async function spedAggiorna(i){
 // Sezioni incluse nel backup (tutte quelle che vivono nel cloud).
 var SEZIONI_BACKUP = ['ordini','ordiniEvento','contatti','prodotti','accessori','materiali','canali','famiglie','colori','motiviDuplica','fornitori'];
 
-function esportaDati() {
-  const chiavi = SEZIONI_BACKUP;
-  const backup = { _versione: 2, _data: new Date().toISOString(), _app: 'BottiManager', _origine: 'cloud' };
-  chiavi.forEach(k => { const v = DB.get(k); if(v!==null) backup[k]=v; });
-  const json = JSON.stringify(backup, null, 2);
-  const blob = new Blob([json], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'botti_backup_' + new Date().toISOString().slice(0,10) + '.json';
-  a.click();
-  URL.revokeObjectURL(url);
-  try { localStorage.setItem('botti_ultimo_backup', new Date().toISOString().slice(0,10)); } catch(e){}
+// v4.01: il backup contiene TUTTO il database, riletto dal cloud al momento (non dalla memoria della pagina).
+// Le sezioni in cima restano nel formato di prima, così «Carica file backup» continua a leggerlo.
+// Fuori: chiave Packlink, PIN del Registro e codice del magazzino (segreti) e i file allegati (stanno nello Storage).
+// La contabilità (impostazioni 'fin_*') entra solo nel backup fatto da Andrea: a schermo è protetta dal PIN.
+const BK_TABELLE = ['ordini','ordini_evento','contatti','prodotti','accessori','materiali','preventivi','lead_marketing','botti_fatture','costificazioni','ordini_fornitore','dipendenti','timbrature'];
+const BK_SEGRETI = ['packlink','fin_pin','magToken'];
+const _bkOggi = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+async function _bkTutte(tab){   // Supabase dà al massimo 1000 righe per volta
+  const out=[];
+  for(let da=0;;da+=1000){
+    const { data, error } = await sb.from(tab).select('*').order('id').range(da, da+999); if(error) throw error;
+    out.push(...(data||[])); if(!data || data.length<1000) return out;
+  }
+}
+async function _bkPrepara(){
+  const problemi=[], b={ _versione:3, _data:new Date().toISOString(), _app:'BottiManager', _origine:'cloud', _gestionale:window.APP_VERSION };
+  let email=''; try{ const s=await sb.auth.getSession(); email=(s.data.session && s.data.session.user.email)||''; }catch(e){}
+  if(!email) return { b:null, problemi:['accesso scaduto: esci e rientra nel gestionale'] };
+  const conta = nomeUtente(email)==='Andrea';
+  SEZIONI_BACKUP.forEach(k=>{ const v=DB.get(k); if(v!==null) b[k]=v; });
+  b.tabelle={}; b.impostazioni={};
+  await Promise.all(BK_TABELLE.map(async t=>{ try{ b.tabelle[t]=await _bkTutte(t); }catch(e){ problemi.push(t); console.error('Backup '+t+':', e&&e.message); } }).concat([(async()=>{
+    try{ (await _bkTutte('impostazioni')).forEach(r=>{ if(!BK_SEGRETI.includes(r.id) && (conta || !/^fin_/.test(r.id))) b.impostazioni[r.id]=r.valore; }); }catch(e){ problemi.push('impostazioni'); }
+  })()]));
+  // sessione scaduta = il server risponde «vuoto» senza errore: un file vuoto non è un backup
+  const mov=(b.impostazioni.fin_movimenti||[]).length;
+  ['ordini','prodotti'].forEach(t=>{ if(b.tabelle[t] && !b.tabelle[t].length) problemi.push(t+' (vuoto)'); });
+  if(conta && !problemi.includes('impostazioni') && !mov) problemi.push('Registro (vuoto)');
+  b._contabilita=conta; b._conteggi={ movimenti:mov }; Object.keys(b.tabelle).forEach(t=>b._conteggi[t]=b.tabelle[t].length);
+  return { b, problemi };
+}
+function _bkScarica(testo, nome){ const a=document.createElement('a'), u=URL.createObjectURL(new Blob([testo],{type:'application/json'})); a.href=u; a.download=nome; a.click(); setTimeout(()=>URL.revokeObjectURL(u),10000); }
+function _bkFatto(b){ try{ localStorage.setItem('botti_ultimo_backup', _bkOggi()); localStorage.setItem('botti_backup_conteggi', JSON.stringify(b._conteggi)); }catch(e){} }
+
+let _bkOccupato=false;
+async function esportaDati(){
+  if(_bkOccupato) return; _bkOccupato=true; _bkPulsante('Preparo…');
+  try{
+    const { b, problemi } = await _bkPrepara();
+    if(!b){ alert('Backup non creato: '+problemi.join(', ')+'.'); return; }
+    _bkScarica(JSON.stringify(b), 'botti_backup_'+_bkOggi()+(problemi.length?'_INCOMPLETO':'')+'.json');
+    if(problemi.length) alert('Backup INCOMPLETO. Manca: '+problemi.join(', ')+'.\nControlla la connessione e riprova.'); else _bkFatto(b);
+  }catch(e){ alert('Backup non creato: '+((e&&e.message)||e)); }
+  finally{ _bkOccupato=false; _bkMostra(); }
+}
+
+// ── Salvataggio automatico in una cartella del PC (Chrome/Edge) ──
+// Una volta al giorno, all'apertura. 31 file a rotazione (giorno_01…31) + uno per mese: niente viene mai cancellato.
+const _bkPuo = () => typeof window.showDirectoryPicker==='function';
+function _bkDb(fn, modo){ return new Promise((ok,no)=>{ const r=indexedDB.open('botti_backup',1); r.onupgradeneeded=()=>r.result.createObjectStore('k'); r.onerror=()=>no(r.error);
+  r.onsuccess=()=>{ const t=r.result.transaction('k',modo||'readonly'), q=fn(t.objectStore('k')); t.oncomplete=()=>{ ok(q&&q.result); r.result.close(); }; t.onerror=()=>{ no(t.error); r.result.close(); }; }; }); }
+const _bkCartella = () => _bkDb(s=>s.get('cartella')).catch(()=>null);
+function _bkStato(o){ try{ if(o) localStorage.setItem('botti_backup_auto', JSON.stringify(o)); return JSON.parse(localStorage.getItem('botti_backup_auto')||'null'); }catch(e){ return null; } }
+async function _bkScrivi(dir, nome, testo){ const f=await dir.getFileHandle(nome,{create:true}), w=await f.createWritable(); try{ await w.write(testo); await w.close(); }catch(e){ try{ await w.abort(); }catch(_){} throw e; }
+  if((await f.getFile()).size!==new Blob([testo]).size) throw new Error('il file salvato non è completo'); }
+async function bkScegli(){
+  let dir; try{ dir=await window.showDirectoryPicker({ id:'botti-backup', mode:'readwrite', startIn:'documents' }); }catch(e){ return; }
+  await _bkDb(s=>s.put(dir,'cartella'),'readwrite'); await bkAuto(true);
+}
+async function bkAuto(aMano){
+  if(!_bkPuo() || _bkOccupato) return;
+  const dir=await _bkCartella(); if(!dir) return;
+  const st=_bkStato()||{}, oggi=_bkOggi(); if(!aMano && st.giorno===oggi && !st.errore) return;
+  _bkOccupato=true;
+  const err=x=>{ _bkStato({ ...st, errore:x }); if(aMano) alert('Backup non salvato: '+x+'.'); };
+  try{
+    let p=await dir.queryPermission({mode:'readwrite'}); if(p!=='granted' && aMano) p=await dir.requestPermission({mode:'readwrite'});
+    if(p!=='granted'){ err('Chrome chiede di nuovo il permesso per la cartella: premi «Backup» e scegli «Consenti a ogni visita»'); return; }
+    _bkPulsante('Salvo…');
+    const { b, problemi } = await _bkPrepara(); if(problemi.length){ err('non riesco a leggere '+problemi.join(', ')); return; }
+    // molti dati in meno dell'ultima volta = qualcosa non va: non copro una copia buona
+    let pr={}; try{ pr=JSON.parse(localStorage.getItem('botti_backup_conteggi')||'{}'); }catch(e){}
+    const calo=['movimenti','ordini','prodotti','contatti','botti_fatture'].filter(k=>pr[k]>=10 && b._conteggi[k]<pr[k]*0.8);
+    if(calo.length){ const x='ci sono molti dati in meno dell\'ultima volta ('+calo.map(k=>k+': '+pr[k]+' → '+b._conteggi[k]).join(', ')+')';
+      if(!aMano || !confirm('Attenzione: '+x+'.\n\nSe non li hai cancellati tu, premi Annulla e NON salvare.\nSalvo lo stesso?')){ _bkStato({ ...st, errore:x }); return; } }
+    const t=JSON.stringify(b), base='botti_backup_'+(b._contabilita?'':'senza_contabilita_');   // cartella condivisa: il file di Giulia non copre quello di Andrea
+    await _bkScrivi(dir, base+'giorno_'+oggi.slice(8)+'.json', t);
+    await _bkScrivi(dir, base+'mese_'+oggi.slice(0,7)+'.json', t);
+    _bkFatto(b); _bkStato({ giorno:oggi, ora:new Date().toTimeString().slice(0,5), cartella:dir.name, errore:'' });
+  }catch(e){ err((e&&e.name==='NotFoundError')?'la cartella non esiste più: sceglila di nuovo in Impostazioni':((e&&e.message)||String(e))); }
+  finally{ _bkOccupato=false; _bkMostra(); }
+}
+// pulsante «Backup» in alto: con la cartella scelta salva lì, altrimenti scarica il file
+async function bkPremi(){ if(_bkPuo() && await _bkCartella()) await bkAuto(true); else await esportaDati(); }
+function _bkPulsante(t, rosso){ const e=document.getElementById('bk-testo'); if(e){ e.textContent=t; e.style.color=rosso?'var(--red)':''; } }
+async function _bkMostra(){
   _popupRenderImp();
+  const dir=_bkPuo()?await _bkCartella():null, st=_bkStato()||{}; let u=null; try{ u=localStorage.getItem('botti_ultimo_backup'); }catch(e){}
+  const gg=u?Math.round((new Date(_bkOggi())-new Date(u))/864e5):null, male=_bkPuo() && (nomeUtente(window.__UTENTE_EMAIL__)==='Andrea' || dir) && ((dir && st.errore) || gg===null || gg>7);
+  if(!_bkOccupato) _bkPulsante(male?'Backup ⚠':'Backup', male);
+  const box=document.getElementById('bk-auto'); if(!box) return;
+  if(!_bkPuo()){ box.innerHTML='<div style="font-size:12px;color:var(--ink2)">Il salvataggio automatico funziona solo da computer, con Chrome o Edge. Da qui puoi scaricare il file.</div>'; return; }
+  box.innerHTML = dir
+    ? `<div style="font-size:13px;margin-bottom:8px">${st.errore?`<span style="color:var(--red)">⚠ ${_esc(st.errore)}.</span>`:'✓ Attivo.'} Cartella: <b>${_esc(dir.name)}</b>${st.giorno?` · ultimo salvataggio ${fmtDate(st.giorno)} alle ${_esc(st.ora||'')}`:''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="bkAuto(true)">Salva adesso</button><button class="btn btn-sm btn-ghost" onclick="bkScegli()">Cambia cartella</button></div>`
+    : `<div style="font-size:13px;margin-bottom:8px"><span style="color:var(--red)">Non attivo.</span> Scegli una cartella su OneDrive: ogni giorno, alla prima apertura, il gestionale ci salva una copia da solo.</div><button class="btn btn-sm btn-primary" onclick="bkScegli()">Scegli la cartella</button>`;
 }
 
 async function importaDati(input) {
@@ -12942,6 +13027,11 @@ async function importaDati(input) {
       );
       if (!conferma) { input.value = ''; mostraStatoImport('error', 'Importazione annullata.'); return; }
 
+      // v4.01: prima di svuotare le tabelle, copia completa di quello che c'è adesso
+      const prima = await _bkPrepara();
+      if (!prima.b || prima.problemi.length) { mostraStatoImport('error', '❌ Non riesco a fare la copia di sicurezza dei dati attuali ('+prima.problemi.join(', ')+'): non ho toccato niente.'); return; }
+      _bkScarica(JSON.stringify(prima.b), 'botti_backup_PRIMA_dell_importazione_'+_bkOggi()+'.json');
+      if ((prompt('Ho scaricato una copia dei dati attuali.\n\nI collegamenti degli ordini con fatture e Registro si perdono: usalo solo in emergenza.\n\nScrivi IMPORTA per confermare:')||'').trim().toUpperCase() !== 'IMPORTA') { mostraStatoImport('error', 'Importazione annullata.'); return; }
       mostraStatoImport('success', '⏳ Importazione in corso… non chiudere la pagina.');
 
       // 1) SVUOTO le tabelle cloud (via i dati di prova) ──────────────────────
@@ -14096,6 +14186,7 @@ async function avviaApp() {
   // Presa in carico lead: memorizza l'utente loggato e conta i lead da contattare per il badge
   try { const _s = await sb.auth.getSession(); window.__UTENTE_EMAIL__ = (_s && _s.data && _s.data.session && _s.data.session.user) ? _s.data.session.user.email : null; } catch(e){ window.__UTENTE_EMAIL__ = null; }
   try { const { count } = await sb.from('lead_marketing').select('*', { count:'exact', head:true }).is('contattato_at', null); window.__leadDaContattare = count || 0; } catch(e){ window.__leadDaContattare = 0; }
+  _bkMostra(); setTimeout(()=>bkAuto(false), 8000);   // backup automatico del giorno, senza rallentare l'apertura
   try { await caricaPreventivi(); } catch(e){}   // preventivi in cache: il badge conta anche gli accettati
   aggiornaBadgeLead();             // badge col numero di lead ancora da contattare
   _plAutoControlla();              // v3.81: spedizioni pagate su Packlink mentre il gestionale era chiuso
@@ -14158,9 +14249,10 @@ function _popupRenderImp(){
   let u = null; try { u = localStorage.getItem('botti_ultimo_backup'); } catch(e){}
   document.getElementById('imp-popup-backup').textContent = 'Ultimo backup scaricato da questo dispositivo: ' + (u ? fmtDate(u) : 'non risulta') + '.';
 }
-function mostraPromemoriaBackup() {
+async function mostraPromemoriaBackup() {
   if (!_popupAttivi()) return;
-  const oggi = new Date().toISOString().slice(0,10);
+  if (_bkPuo() && await _bkCartella()) return;   // v4.01: ci pensa il salvataggio automatico
+  const oggi = _bkOggi();
   const ultimoBackup = localStorage.getItem('botti_ultimo_backup');
   if (ultimoBackup === oggi) return;          // backup già fatto oggi → niente promemoria
 
@@ -14175,8 +14267,7 @@ function mostraPromemoriaBackup() {
   document.body.appendChild(barra);
 
   document.getElementById('promemoria-backup-btn').onclick = function() {
-    esportaDati();                                    // scarica il backup (lo stesso del pulsante manuale)
-    localStorage.setItem('botti_ultimo_backup', oggi); // segno che oggi è fatto
+    esportaDati();                                    // segna «fatto» da sola, solo se il file è completo
     barra.remove();
   };
   document.getElementById('promemoria-backup-dopo').onclick = function() {
@@ -15424,6 +15515,31 @@ window.finEsportaAnalisi = async function(){
   }catch(e){ alert('File non creato: '+((e&&e.message)||e)); }
   finally{ const x=document.getElementById('fin-analisi'); if(x){ x.disabled=false; x.textContent='⬇ Dati per l\'analisi'; } }
 };
+// v4.01: ripristina SOLO il Registro da un backup completo o da un file «Dati per l'analisi».
+// Prima scarica una copia di quello che c'è adesso; poi scrive tutto con un solo comando (o tutto o niente).
+window.finRipristina = async function(inp){
+  const f=inp.files[0]; inp.value=''; if(!f) return;
+  try{
+    let j; try{ j=JSON.parse(await f.text()); }catch(e){ alert('Il file non è leggibile o è rovinato.'); return; }
+    const I=j._app==='BottiManager' ? (j.impostazioni||{}) : j._tipo==='analisi' ? { fin_movimenti:j.movimenti, fin_mastrini:j.mastrini, fin_regole:j.regole, fin_scadenze:j.scadenze } : {};
+    const M=I.fin_movimenti;
+    if(!Array.isArray(M) || !M.length){ alert('In questo file non c\'è il Registro. I backup scaricati prima della versione 4.01 non lo contengono.'); return; }
+    const rotti=M.filter(m=>!m || !m.id || !/^\d{4}-\d{2}-\d{2}/.test(m.data||'') || !['Entrata','Uscita'].includes(m.tipo) || typeof m.lordo!=='number').length;
+    if(rotti){ alert('Mi fermo: '+rotti+' movimenti del file non sono validi.'); return; }
+    const { data, error }=await sb.from('impostazioni').select('id,valore').in('id',['fin_movimenti','fin_mastrini','fin_regole','fin_scadenze','fin_autofatture']);
+    if(error || !Array.isArray(data) || !data.length){ alert('Non riesco a leggere il Registro di adesso dal cloud: non tocco niente. Ricarica la pagina e riprova.'); return; }
+    const ora={}; data.forEach(r=>{ ora[r.id]=r.valore; }); const A=ora.fin_movimenti||[];
+    const dice=a=>a.length+' movimenti, ultimo del '+(a.length?fmtDate(a.map(m=>m.data).sort().pop()):'—');
+    const righe=Object.keys(I).filter(k=>/^fin_(movimenti|mastrini|regole|scadenze|autofatture)$/.test(k) && I[k]!=null).map(k=>({ id:k, valore:I[k] }));
+    if(!confirm('RIPRISTINO DEL REGISTRO\n\nAdesso: '+dice(A)+'\nNel file del '+fmtDate(String(j._data||'').slice(0,10))+': '+dice(M)+'\n\nTutto quello che hai cambiato nel Registro dopo quella data andrà perso. Ordini, clienti e fatture non vengono toccati.\n\nPrima scarico una copia di com\'è adesso. Continuo?')) return;
+    const d=new Date(), p=n=>String(n).padStart(2,'0');
+    _bkScarica(JSON.stringify({ _versione:3, _app:'BottiManager', _data:d.toISOString(), _soloRegistro:true, impostazioni:ora }), 'botti_registro_PRIMA_del_ripristino_'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.json');
+    if((prompt('Controlla che la copia «PRIMA del ripristino» sia stata scaricata.\n\nPoi scrivi RIPRISTINA per confermare:')||'').trim().toUpperCase()!=='RIPRISTINA'){ alert('Annullato: non ho cambiato niente.'); return; }
+    clearTimeout(_saveT);
+    const { error:e2 }=await sb.from('impostazioni').upsert(righe); if(e2){ alert('Ripristino NON riuscito, il Registro è rimasto com\'era: '+e2.message); return; }
+    await caricaFinanzeDaCloud(); alert('Registro ripristinato: '+dice(load())+'.');
+  }catch(e){ alert('Ripristino non riuscito: '+((e&&e.message)||e)); }
+};
 function renderResoconto(){
   const box = document.getElementById('fin-res'); if(!box) return;
   const arr = load();
@@ -15586,7 +15702,7 @@ function renderResoconto(){
     + `<tr style="font-weight:700;border-top:2px solid var(--border2)"><td><span style="display:inline-block;width:14px"></span>TOTALE COSTI</td>${mcCols.map(c=>mcCell(c,'TOTALE')).join('')}</tr>`;
 
   box.innerHTML = `
-   <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn btn-sm" id="fin-analisi" onclick="finEsportaAnalisi()" title="Scarica un file con movimenti, ordini, prodotti, ore, fatture e lead, senza i recapiti dei clienti: serve per l'analisi ogni 3 mesi">⬇ Dati per l'analisi</button></div>
+   <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-bottom:8px"><label class="btn btn-sm btn-ghost" style="cursor:pointer" title="Rimette il Registro com'era in un backup. Prima scarica una copia di adesso">↩ Ripristina Registro<input type="file" accept=".json,application/json" style="display:none" onchange="finRipristina(this)"></label><button class="btn btn-sm" id="fin-analisi" onclick="finEsportaAnalisi()" title="Scarica un file con movimenti, ordini, prodotti, ore, fatture e lead, senza i recapiti dei clienti: serve per l'analisi ogni 3 mesi">⬇ Dati per l'analisi</button></div>
    <div class="fin-kpis">
      ${kpi('Totale entrate',entrate,'green')}
      ${kpi('Totale uscite',uscite,'red')}
