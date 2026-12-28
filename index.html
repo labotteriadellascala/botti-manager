@@ -364,14 +364,19 @@ textarea { resize: vertical; min-height: 70px; }
 .spec-tre input,.spec-filtri input,.spec-filtri select{width:100%;min-width:0}
 .spec-filtri{display:grid;grid-template-columns:1fr 190px auto;gap:10px}
 .spec-griglia{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:14px}
-.spec-card{margin-bottom:0;display:flex;flex-direction:column;gap:6px;min-width:0;overflow-wrap:anywhere}
-.spec-mis{font-size:21px;font-weight:600}.spec-mis small{font-size:12px;font-weight:400;color:var(--ink3)}
+.spec-card{margin-bottom:0;padding:0;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:1fr auto;min-width:0;overflow-wrap:anywhere}
+.spec-mini{grid-row:1/3;position:relative;min-height:190px;padding:0;border:0;border-right:1px solid var(--border);background:#fff;cursor:pointer;color:var(--ink3);font:inherit;font-size:13px}
+.spec-mini:not(:has(img)){background:var(--bg)}
+.spec-mini img{position:absolute;inset:5px;width:calc(100% - 10px);height:calc(100% - 10px);object-fit:contain;border:0;border-radius:0}
+.spec-testo{display:flex;flex-direction:column;gap:6px;padding:16px 16px 0;min-width:0}
+.spec-grande{display:block;max-width:100%;max-height:55vh;margin:0 auto 14px;border-radius:var(--radius);background:#fff}
+.spec-mis{font-size:21px;font-weight:600;line-height:1.25}.spec-mis small{white-space:nowrap;font-size:12px;font-weight:400;color:var(--ink3)}
 .spec-nome{font-size:13.5px}.spec-note{font-size:13px;color:var(--ink2)}.spec-det{font-size:12.5px;color:var(--ink2)}
-.spec-det a{color:var(--accent)}.spec-azioni{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
+.spec-det a{color:var(--accent)}.spec-azioni{display:flex;flex-wrap:wrap;gap:6px;padding:12px 16px 16px;align-self:end}
 .spec-conta{font-size:13px;color:var(--ink2);margin-bottom:10px}
 .spec-imp{display:grid;grid-template-columns:1fr 210px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px}
 .spec-imp select{width:100%}
-@media(max-width:600px){.spec-filtri{grid-template-columns:1fr auto}.spec-filtri input{grid-column:1/-1}.spec-imp{grid-template-columns:1fr}.spec-azioni .btn,#spec-forme .btn{min-height:40px}#spec-forme{gap:6px}#spec-forme .btn{flex:1;justify-content:center;padding:8px 6px}}
+@media(max-width:600px){.spec-filtri{grid-template-columns:1fr auto}.spec-filtri input{grid-column:1/-1}.spec-imp{grid-template-columns:1fr}.spec-azioni .btn,#spec-forme .btn{min-height:40px}.spec-mini{grid-row:1;min-height:150px}.spec-testo{padding:12px 12px 0}.spec-azioni{grid-column:1/-1;padding:12px}.spec-azioni .btn{flex:1;justify-content:center}#spec-forme{gap:6px}#spec-forme .btn{flex:1;justify-content:center;padding:8px 6px}}
 .lst-root .configuratore{display:grid;grid-template-columns:300px 1fr;gap:20px;align-items:start}
 .lst-root .panel{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px}
 .lst-root .panel-title{font-family:'DM Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:14px}
@@ -606,7 +611,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Prodotti: ricerca delle botti speciali già disegnate">v4.04 — 28/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Botti speciali: miniatura nelle schede">v4.05 — 28/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -935,7 +940,7 @@ td.fin-in{color:var(--green);font-weight:500}
         <button class="btn" onclick="specAzzera()">Azzera</button>
       </div>
     </div>
-    <div class="spec-riga" style="margin-bottom:14px"><button class="btn btn-primary" onclick="specModifica()">+ Nuova speciale</button><button class="btn" onclick="specImporta()">Importa da Excel</button></div>
+    <div class="spec-riga" style="margin-bottom:14px"><button class="btn btn-primary" onclick="specModifica()">+ Nuova speciale</button><button class="btn" onclick="specImporta()">Importa da Excel</button><button class="btn" onclick="document.getElementById('spec-lotto').click()">Immagini in blocco</button><input type="file" id="spec-lotto" accept="image/*" multiple style="display:none" onchange="specImmaginiLotto(this.files);this.value=''"></div>
     <div id="spec-manca"></div>
     <div id="spec-lista"></div>
   </div>
@@ -1437,7 +1442,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '4.04';
+window.APP_VERSION = '4.05';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -5694,17 +5699,17 @@ function _urlAllegato(path){ try { return sb.storage.from('allegati').getPublicU
 function _fmtPeso(b){ b=Number(b)||0; return b>=1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(b/1024))+' KB'; }
 
 // Ridimensiona/comprime un'immagine sul telefono/PC PRIMA di caricarla (max 2000px, JPEG q.85)
-function _comprimiImmagine(file){
+function _comprimiImmagine(file, max){
   return new Promise((resolve, reject)=>{
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = ()=>{
       try{
-        const MAX = 2000;
+        const MAX = max || 2000;
         let w = img.naturalWidth, h = img.naturalHeight;
         if (w > MAX || h > MAX){ const k = MAX / Math.max(w,h); w = Math.round(w*k); h = Math.round(h*k); }
         const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
         cv.toBlob(b => { URL.revokeObjectURL(url); b ? resolve(b) : reject(new Error('compressione fallita')); }, 'image/jpeg', 0.85);
       }catch(e){ URL.revokeObjectURL(url); reject(e); }
     };
@@ -8939,7 +8944,7 @@ function renderProdotti() {
 // ─── BOTTI SPECIALI (v4.04) ──────────────────────────────────────────────────
 // Archivio cercabile delle riprogettazioni già disegnate: prima di ridisegnare si cerca forma + misure.
 // Non è una tabella nuova: le misure stanno nell'articolo, in p.speciale = {forma, base, h, l, p, note, cartella}
-// (centimetri). Vale per gli articoli della famiglia SPECIALI, tranne il segnaposto «SPECIALE DA SVILUPPARE».
+// (centimetri) + img. Vale per gli articoli della famiglia SPECIALI, tranne il segnaposto «SPECIALE DA SVILUPPARE».
 const SPEC_FORME = { MET:'Mezza', INT:'Intera', ANG:'Angolare' };
 const SPEC_SEGNAPOSTO = 'SPECIALE DA SVILUPPARE';
 let _prodVista = 'cat', _specForma = '';
@@ -8986,12 +8991,15 @@ function _specScarto(d){
 function _specScheda(x, ordini){
   const p=x.p, s=p.speciale||{}, id=_esc(p.id).replace(/'/g,"\\'"), ord=_specOrdini(p,ordini), nc=(p.componenti||[]).length;
   return `<div class="card spec-card">
+    <button class="spec-mini" onclick="specImmagine('${id}')" title="${s.img?'Ingrandisci o sostituisci':'Aggiungi un\'immagine'}">${s.img?`<img src="${_urlAllegato(s.img.path)}" alt="${_esc(p.nome)}" loading="lazy">`:'<span>+ Immagine</span>'}</button>
+    <div class="spec-testo">
     <div class="spec-riga"><span class="badge badge-accent">${SPEC_FORME[s.forma]||'forma?'}</span>${s.base?`<span class="badge badge-gray">base ${_esc(s.base)}</span>`:''}${x.d?_specScarto(x.d):''}</div>
     <div class="spec-mis">${_specCifra(s.h)} × ${_specCifra(s.l)} × ${_specCifra(s.p)} <small>cm (H × L × P)</small></div>
     <div class="spec-nome"><b>${_esc(p.id)}</b> — ${_esc(p.nome)}</div>
     ${s.note?`<div class="spec-note">${_esc(s.note)}</div>`:''}
     <div class="spec-det">📁 ${s.cartella?`${_esc(s.cartella)} <button class="btn btn-sm" onclick="specCopia(this)" data-t="${_esc(s.cartella)}" title="Copia il nome della cartella dei disegni">Copia</button>`:'cartella disegni non indicata'}</div>
     ${ord.slice(0,3).map(o=>`<div class="spec-det">🧾 <a href="#" onclick="editOrdine('${o.id}');return false">Ordine ${_esc(o.num)}</a> ${_esc(o.cliente||'')}${o.prezzoTotale?` · totale ${fmt(o.prezzoTotale)} €`:''}</div>`).join('')}${ord.length>3?`<div class="spec-det">e altri ${ord.length-3} ordini</div>`:''}
+    </div>
     <div class="spec-azioni"><button class="btn btn-sm" onclick="showModalDistinta('${id}')">${nc?`Distinta (${nc})`:'Distinta vuota'}</button><button class="btn btn-sm" onclick="specModifica('${id}')">Misure</button><button class="btn btn-sm" onclick="duplicaProdotto('${id}')" title="Parti da questa per una nuova">Duplica</button></div>
   </div>`;
 }
@@ -9016,10 +9024,74 @@ function renderSpeciali(){
 function specAzzera(){ ['spec-h','spec-l','spec-p','spec-testo'].forEach(i=>{ document.getElementById(i).value=''; }); _specForma=''; renderSpeciali(); }
 function specCopia(b){ const t=b.dataset.t; if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(()=>{ b.textContent='✓ Copiato'; setTimeout(()=>{ b.textContent='Copia'; },1500); },()=>prompt('Copia a mano:',t)); else prompt('Copia a mano:',t); }
 
+// ── Immagini delle speciali (v4.05) ──
+// File nello Storage (bucket «allegati», cartella speciali/); sull'articolo solo p.speciale.img = {path, dim, ts}.
+// Sostituita o tolta, l'immagine vecchia resta nello Storage: niente perdite per un clic sbagliato.
+async function _specCaricaImg(id, file){
+  if(!file || !/^image\//.test(file.type||'')) throw new Error('non è un\'immagine');
+  const blob=await _comprimiImmagine(file,1200);
+  const path='speciali/'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)+'-'+_sanNomeFile(id)+'.jpg';
+  const { error }=await sb.storage.from('allegati').upload(path, blob, { contentType:'image/jpeg', upsert:false }); if(error) throw new Error(error.message);
+  return { path, dim:blob.size, ts:new Date().toISOString() };
+}
+function _specAssegnaImg(mappa){   // rilegge il catalogo dopo il caricamento: intanto può essersi aggiornato
+  const prodotti=DB.get('prodotti')||[];
+  prodotti.forEach(p=>{ if(!(p.id in mappa)) return; const s={...(p.speciale||{})}; if(mappa[p.id]) s.img=mappa[p.id]; else delete s.img; p.speciale=s; });
+  DB.set('prodotti',prodotti); renderProdotti();
+}
+let _specImgId=null, _specImgInCorso=false;
+function specImmagine(id){
+  const p=(DB.get('prodotti')||[]).find(x=>x.id===id); if(!p) return; _specImgId=id;
+  const img=(p.speciale||{}).img, q=_esc(id).replace(/'/g,"\\'");
+  showModal('Immagine — '+_esc(id), `${img?`<img class="spec-grande" src="${_urlAllegato(img.path)}" alt="${_esc(p.nome)}">`:''}
+    <input type="file" accept="image/*" id="spec-file" style="display:none" onchange="specImmagineCarica(this.files[0])">
+    <div class="spec-riga"><button class="btn btn-primary" onclick="document.getElementById('spec-file').click()">${img?'Sostituisci':'Scegli immagine'}</button>${img?`<button class="btn btn-danger" onclick="specImmagineTogli('${q}')">Togli</button>`:''}</div>
+    <p style="font-size:13px;color:var(--ink3);margin-top:10px">Dal PC puoi anche copiare un ritaglio dello schermo e premere Ctrl+V qui.</p>
+    <div id="spec-img-stato" style="font-size:13px;color:var(--accent);margin-top:8px"></div>`, [{label:'Chiudi',action:'closeModal()'}]);
+}
+async function specImmagineCarica(file){
+  const id=_specImgId, st=document.getElementById('spec-img-stato'); if(!file||!id||_specImgInCorso) return;
+  _specImgInCorso=true; if(st) st.textContent='Carico l\'immagine…';
+  try{ const img=await _specCaricaImg(id,file); _specAssegnaImg({[id]:img}); if(document.getElementById('spec-img-stato')) closeModal(); }
+  catch(e){ if(st) st.textContent=''; alert('Immagine non caricata: '+((e&&e.message)||e)); }
+  finally{ _specImgInCorso=false; }
+}
+function specImmagineTogli(id){ if(!confirm('Togliere l\'immagine da '+id+'?')) return; _specAssegnaImg({[id]:null}); closeModal(); }
+document.addEventListener('paste',e=>{
+  if(!document.getElementById('spec-img-stato')||!document.getElementById('spec-file')) return;
+  const f=[...((e.clipboardData||{}).items||[])].filter(x=>/^image\//.test(x.type)).map(x=>x.getAsFile())[0]; if(f){ e.preventDefault(); specImmagineCarica(f); }
+});
+// Più immagini insieme: il numero all'inizio del nome del file («377 - assieme.png») dice a quale speciale va
+let _specImgLotto=[];
+function _specAbbinaImg(nomi, lista){
+  return nomi.map(n=>{ const m=String(n).match(/^\s*(?:spec\D*)?(\d+)(?!\d)/i), t=m?lista.filter(p=>_specNumeroCodice(p.id)===+m[1]):[]; return t.length===1?t[0].id:''; });
+}
+function specImmaginiLotto(files){
+  const f=[...(files||[])]; if(!f.length) return;
+  const lista=_specLista(DB.get('prodotti')), ids=_specAbbinaImg(f.map(x=>x.name),lista);
+  const visti=new Set(); _specImgLotto=f.map((file,i)=>{ let id=ids[i], nota=id?'':'nessuna speciale con questo numero'; if(id&&visti.has(id)){ nota='doppione: uso la prima immagine di '+id; id=''; } if(id) visti.add(id); const p=lista.find(x=>x.id===id); if(p&&(p.speciale||{}).img) nota='sostituisce l\'immagine attuale'; return {file,id,nota}; });
+  const n=_specImgLotto.filter(x=>x.id).length;
+  showModal('Immagini in blocco', `<p style="font-size:13px;color:var(--ink2);margin-bottom:10px">${n} ${n===1?'immagine da caricare':'immagini da caricare'} su ${f.length}.</p>${_specImgLotto.map(x=>`<div class="spec-det" style="padding:5px 0;border-bottom:1px solid var(--border)">${_esc(x.file.name)} → <b>${_esc(x.id||'saltata')}</b>${x.nota?` <span style="color:var(--amber)">⚠ ${_esc(x.nota)}</span>`:''}</div>`).join('')}<div id="spec-lotto-stato" style="font-size:13px;color:var(--accent);margin-top:10px"></div>`,
+    n?[{label:'Annulla',action:'closeModal()'},{label:'Carica',action:'specImmaginiLottoVai()',primary:true}]:[{label:'Chiudi',action:'closeModal()'}]);
+}
+async function specImmaginiLottoVai(){
+  if(_specImgInCorso) return; _specImgInCorso=true;
+  const lotto=_specImgLotto.filter(x=>x.id), fatte={}, errori=[];
+  try{
+    for(let i=0;i<lotto.length;i++){
+      const st=document.getElementById('spec-lotto-stato'); if(st) st.textContent='Carico '+(i+1)+' di '+lotto.length+'…';
+      try{ fatte[lotto[i].id]=await _specCaricaImg(lotto[i].id,lotto[i].file); }catch(e){ errori.push(lotto[i].file.name+' ('+((e&&e.message)||e)+')'); }
+    }
+    if(Object.keys(fatte).length) _specAssegnaImg(fatte);
+  } finally { _specImgInCorso=false; }
+  if(document.getElementById('spec-lotto-stato')) closeModal();
+  if(errori.length) alert('Non caricate:\n'+errori.join('\n'));
+}
+
 // Scheda misure: articolo esistente (id) oppure nuova speciale (senza id)
 function specModifica(id){
   const prodotti=DB.get('prodotti')||[], p=id?prodotti.find(x=>x.id===id):null; if(id && !p) return;
-  const s=(p&&p.speciale)||{}, prop=p&&!p.speciale?_specDalNome(p.nome):{}, val=k=>s[k]!=null?s[k]:prop[k], cifra=k=>val(k)?_specCifra(val(k)):'';
+  const s=(p&&p.speciale)||{}, prop=p&&!s.forma&&!s.h?_specDalNome(p.nome):{}, val=k=>s[k]!=null?s[k]:prop[k], cifra=k=>val(k)?_specCifra(val(k)):'';
   const basi=[...new Set(['STD','ECO','REF8','REF15','REF29DUO',..._specLista(prodotti).map(x=>(x.speciale||{}).base).filter(Boolean)])];
   showModal(p?`Misure — ${_esc(p.id)}`:'Nuova botte speciale', `
     ${prop.h||prop.forma?'<div class="alert alert-amber" style="display:block">Ho letto forma e misure dal nome dell\'articolo: controllale prima di salvare.</div>':''}
@@ -9052,6 +9124,7 @@ function specSalva(id){
     if(prodotti.some(x=>x.id.toLowerCase()===cod.toLowerCase())){ alert('Codice già esistente.'); return; }
     p={ id:cod, nome, famiglia:'SPECIALI', prezzoBase:0, componenti:[] }; prodotti.push(p);
   }
+  if((p.speciale||{}).img) s.img=p.speciale.img;   // le misure non toccano l'immagine
   p.speciale=s; DB.set('prodotti',prodotti); closeModal(); renderProdotti();
   if(!id) showModalDistinta(p.id);   // appena creata: si passa alla distinta
 }
@@ -9068,7 +9141,7 @@ function specLeggiExcel(testo, prodotti, ordini){
     if(num){ const t=lista.find(p=>_specNumeroCodice(p.id)===+num); id=t?t.id:'+SPEC-'+num; }
     else if(s.cartella.length>3){ const q=s.cartella.toLowerCase(), o=(ordini||[]).find(o=>String(o.cliente||'').toLowerCase().includes(q) && (o.righe||[]).some(x=>lista.some(p=>p.id===x.prodotto))); if(o) id=o.righe.find(x=>lista.some(p=>p.id===x.prodotto)).prodotto; }
     const t=lista.find(p=>p.id===id);
-    if(t){ const n=_specDalNome(t.nome), k=['h','l','p'].filter(k=>n[k]&&s[k]&&n[k]!==s[k]); if(k.length) avvisi.push('il nome dell\'articolo dice '+[n.h,n.l,n.p].filter(Boolean).map(_specCifra).join('x')); if(n.forma&&n.forma!==s.forma) avvisi.push('il nome dell\'articolo dice '+SPEC_FORME[n.forma].toLowerCase()); if(t.speciale) avvisi.push('ha già le misure: verranno sostituite'); }
+    if(t){ const n=_specDalNome(t.nome), k=['h','l','p'].filter(k=>n[k]&&s[k]&&n[k]!==s[k]); if(k.length) avvisi.push('il nome dell\'articolo dice '+[n.h,n.l,n.p].filter(Boolean).map(_specCifra).join('x')); if(n.forma&&n.forma!==s.forma) avvisi.push('il nome dell\'articolo dice '+SPEC_FORME[n.forma].toLowerCase()); if(_specCompleta(t)) avvisi.push('ha già le misure: verranno sostituite'); }
     const err=_specControlla(s); if(err) avvisi.push(err+' Riga saltata.');
     out.push({ s, id:err?'':id, err, avvisi });
   });
@@ -9096,7 +9169,7 @@ function specImportaSalva(){
   buone.forEach(r=>{
     let p=prodotti.find(x=>x.id===r.id);
     if(!p){ p={ id:r.id.slice(1), nome:({MET:'Mezza botte',INT:'Botte intera',ANG:'Botte angolare'})[r.s.forma]+' '+[r.s.h,r.s.l,r.s.p].map(_specCifra).join('x')+' cm', famiglia:'SPECIALI', prezzoBase:0, componenti:[] }; prodotti.push(p); }
-    p.speciale=r.s;
+    p.speciale=(p.speciale||{}).img?{...r.s, img:p.speciale.img}:r.s;
   });
   DB.set('prodotti',prodotti); closeModal(); renderProdotti();
 }
@@ -9177,7 +9250,7 @@ function duplicaProdotto(id) {
     id: nuovoCodice,
     nome: prod.nome + ' (copia)',
   };
-  if(copia.speciale) copia.speciale.cartella = '';   // i disegni della copia andranno in una cartella loro
+  if(copia.speciale){ copia.speciale.cartella = ''; delete copia.speciale.img; }   // disegni e immagine sono quelli dell'originale
   prodotti.push(copia);
   DB.set('prodotti', prodotti);
   renderProdotti();
@@ -13177,7 +13250,7 @@ async function _bkMostra(){
 // ── Allegati (v4.02): foto, PDF e DXF copiati uno per uno nella sottocartella «allegati» ──
 // Il file online non cambia mai (percorso con codice casuale): se la copia c'è già, non si riscarica. Mai cancellati dalla cartella.
 function _bkRefs(tab){ const m=new Map(), via=x=>{ if(!x||typeof x!=='object') return; if(!Array.isArray(x) && typeof x.path==='string' && /^[\w.-]+\/[\w./-]+$/.test(x.path) && !x.path.split('/').includes('..')) m.set(x.path, x.nome||x.file||''); Object.values(x).forEach(via); };
-  ['ordini','ordini_evento','materiali','preventivi','ordini_fornitore','contatti'].forEach(t=>via(tab[t])); return m; }
+  ['ordini','ordini_evento','prodotti','materiali','preventivi','ordini_fornitore','contatti'].forEach(t=>via(tab[t])); return m; }
 function _bkLocale(path){ const p=path.split('/'), f=p.pop(), m=f.match(/^([a-z0-9]+-[a-z0-9]+-)(.*)$/i); return { dir:p, file: m ? m[1]+m[2].slice(-40) : f.slice(-60) }; }   // nome corto: Windows ha un limite
 async function _bkDir(dir, parti, crea){ for(const x of parti) dir=await dir.getDirectoryHandle(x,{create:!!crea}); return dir; }
 async function _bkCopia(dir, path){ try{ const l=_bkLocale(path), f=await (await (await _bkDir(dir,['allegati',...l.dir])).getFileHandle(l.file)).getFile(); return f.size ? f : null; }catch(e){ if(e.name==='NotFoundError') return null; throw e; } }
