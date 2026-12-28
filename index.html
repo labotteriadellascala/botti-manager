@@ -354,10 +354,24 @@ textarea { resize: vertical; min-height: 70px; }
 #fin-root .tabs{overflow-x:auto;scrollbar-width:none}
 #fin-root .tabs .tab{white-space:nowrap;flex:0 0 auto}
 @media(max-width:480px){#fin-root .tabs{gap:0;justify-content:space-between}#fin-root .tabs .tab{padding-left:7px;padding-right:7px;font-size:12.5px}}
-#fin-root .tabs, #of-root .tabs{display:flex;gap:4px;margin-bottom:18px;border-bottom:1px solid var(--border2)}
-#fin-root .tab, #of-root .tab{padding:9px 20px;font-size:14px;cursor:pointer;color:var(--ink3);border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .15s;font-weight:600}
-#fin-root .tab:hover, #of-root .tab:hover{color:var(--ink)}
-#fin-root .tab.active, #of-root .tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+#fin-root .tabs, #of-root .tabs, #page-prodotti .tabs{display:flex;gap:4px;margin-bottom:18px;border-bottom:1px solid var(--border2)}
+#fin-root .tab, #of-root .tab, #page-prodotti .tab{padding:9px 20px;font-size:14px;cursor:pointer;color:var(--ink3);border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .15s;font-weight:600}
+#fin-root .tab:hover, #of-root .tab:hover, #page-prodotti .tab:hover{color:var(--ink)}
+#fin-root .tab.active, #of-root .tab.active, #page-prodotti .tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+/* Botti speciali (v4.04) */
+.spec-riga{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.spec-tre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.spec-tre input,.spec-filtri input,.spec-filtri select{width:100%;min-width:0}
+.spec-filtri{display:grid;grid-template-columns:1fr 190px auto;gap:10px}
+.spec-griglia{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:14px}
+.spec-card{margin-bottom:0;display:flex;flex-direction:column;gap:6px;min-width:0;overflow-wrap:anywhere}
+.spec-mis{font-size:21px;font-weight:600}.spec-mis small{font-size:12px;font-weight:400;color:var(--ink3)}
+.spec-nome{font-size:13.5px}.spec-note{font-size:13px;color:var(--ink2)}.spec-det{font-size:12.5px;color:var(--ink2)}
+.spec-det a{color:var(--accent)}.spec-azioni{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
+.spec-conta{font-size:13px;color:var(--ink2);margin-bottom:10px}
+.spec-imp{display:grid;grid-template-columns:1fr 210px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px}
+.spec-imp select{width:100%}
+@media(max-width:600px){.spec-filtri{grid-template-columns:1fr auto}.spec-filtri input{grid-column:1/-1}.spec-imp{grid-template-columns:1fr}.spec-azioni .btn,#spec-forme .btn{min-height:40px}#spec-forme{gap:6px}#spec-forme .btn{flex:1;justify-content:center;padding:8px 6px}}
 .lst-root .configuratore{display:grid;grid-template-columns:300px 1fr;gap:20px;align-items:start}
 .lst-root .panel{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px}
 .lst-root .panel-title{font-family:'DM Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:14px}
@@ -592,7 +606,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Menu: tolto Nuovo ordine, Impostazioni sempre in fondo">v4.03 — 28/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Prodotti: ricerca delle botti speciali già disegnate">v4.04 — 28/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -905,6 +919,27 @@ td.fin-in{color:var(--green);font-weight:500}
 
 <!-- PRODOTTI -->
 <div class="page" id="page-prodotti">
+  <div class="tabs"><div class="tab active" id="prod-tab-cat" onclick="prodVista('cat')">Catalogo</div><div class="tab" id="prod-tab-spec" onclick="prodVista('spec')">Botti speciali</div></div>
+  <div id="prod-vista-spec" style="display:none">
+    <div class="card">
+      <div class="card-title">Cerca una botte già disegnata</div>
+      <div class="spec-riga" id="spec-forme" style="margin-bottom:12px"></div>
+      <div class="spec-tre">
+        <div class="form-group"><label>Altezza</label><input type="text" inputmode="decimal" placeholder="cm" id="spec-h" oninput="renderSpeciali()"></div>
+        <div class="form-group"><label>Larghezza</label><input type="text" inputmode="decimal" placeholder="cm" id="spec-l" oninput="renderSpeciali()"></div>
+        <div class="form-group"><label>Profondità</label><input type="text" inputmode="decimal" placeholder="cm" id="spec-p" oninput="renderSpeciali()"></div>
+      </div>
+      <div class="spec-filtri">
+        <input type="text" id="spec-testo" placeholder="🔍 Cassetto, frigo, cliente, codice…" oninput="renderSpeciali()">
+        <select id="spec-tol" onchange="renderSpeciali()" title="Quanto può differire ogni misura"><option value="0">Misure esatte</option><option value="2">Tolleranza ± 2 cm</option><option value="5" selected>Tolleranza ± 5 cm</option><option value="10">Tolleranza ± 10 cm</option></select>
+        <button class="btn" onclick="specAzzera()">Azzera</button>
+      </div>
+    </div>
+    <div class="spec-riga" style="margin-bottom:14px"><button class="btn btn-primary" onclick="specModifica()">+ Nuova speciale</button><button class="btn" onclick="specImporta()">Importa da Excel</button></div>
+    <div id="spec-manca"></div>
+    <div id="spec-lista"></div>
+  </div>
+  <div id="prod-vista-cat">
   <div class="search-bar" style="margin-bottom:12px">
     <input type="text" id="search-prodotti" placeholder="🔍 Cerca per codice o nome…" oninput="renderProdotti()" style="max-width:320px">
     <select id="filter-famiglia-prodotti" onchange="renderProdotti()" style="max-width:180px">
@@ -916,6 +951,7 @@ td.fin-in{color:var(--green);font-weight:500}
       <thead><tr><th>Codice</th><th>Nome</th><th>Famiglia</th><th>Prezzo base</th><th>Componenti</th><th></th></tr></thead>
       <tbody id="prodotti-table"></tbody>
     </table></div>
+  </div>
   </div>
 </div>
 
@@ -1401,7 +1437,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '4.03';
+window.APP_VERSION = '4.04';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -8859,6 +8895,7 @@ function _ofRicreaMail(id){
 
 // ─── PRODOTTI ─────────────────────────────────────────────────────────────────
 function renderProdotti() {
+  renderSpeciali();
   const prodotti = DB.get('prodotti')||[];
   const famiglie = DB.get('famiglie')||[];
   const famColors = {S:'badge-blue',M:'badge-accent',L:'badge-amber',Economy:'badge-gray',Refrigerata:'badge-green',Altro:'badge-blue'};
@@ -8897,6 +8934,171 @@ function renderProdotti() {
       <button class="btn btn-sm btn-danger" onclick="deleteProdotto('${p.id}')">Elimina</button>
     </td>
   </tr>`).join('');
+}
+
+// ─── BOTTI SPECIALI (v4.04) ──────────────────────────────────────────────────
+// Archivio cercabile delle riprogettazioni già disegnate: prima di ridisegnare si cerca forma + misure.
+// Non è una tabella nuova: le misure stanno nell'articolo, in p.speciale = {forma, base, h, l, p, note, cartella}
+// (centimetri). Vale per gli articoli della famiglia SPECIALI, tranne il segnaposto «SPECIALE DA SVILUPPARE».
+const SPEC_FORME = { MET:'Mezza', INT:'Intera', ANG:'Angolare' };
+const SPEC_SEGNAPOSTO = 'SPECIALE DA SVILUPPARE';
+let _prodVista = 'cat', _specForma = '';
+function prodVista(v){ _prodVista = v; renderProdotti(); }
+function _specLista(prodotti){ return (prodotti||[]).filter(p=>p.id!==SPEC_SEGNAPOSTO && (p.speciale || /^special/i.test(p.famiglia||''))); }
+function _specNum(v){ const n=parseFloat(String(v==null?'':v).trim().replace(',','.')); return isFinite(n)&&n>0 ? n : null; }
+function _specCifra(n){ return n==null ? '?' : String(n).replace('.',','); }
+function _specCompleta(p){ const s=p.speciale; return !!(s && s.forma && s.h && s.l && s.p); }
+function _specNumeroCodice(id){ const m=String(id||'').match(/^\s*spec\D*(\d+)\s*$/i); return m ? +m[1] : null; }
+// Proposta letta dal nome dell'articolo («Mezza botte 100x75x40 cm»): serve solo a precompilare, la conferma chi salva.
+// I nomi «Inglobo frigo 80x48x43» portano le misure del frigo, non della botte: non si usano.
+function _specDalNome(nome){
+  const n=String(nome||''), r={ forma:'', h:null, l:null, p:null };
+  r.forma = /mezza|\bmet\b/i.test(n) ? 'MET' : /angol|\bang\b/i.test(n) ? 'ANG' : /intera|\bint\b/i.test(n) ? 'INT' : '';
+  const m = /inglob/i.test(n) ? null : n.match(/(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)(?:\s*x\s*(\d+(?:[.,]\d+)?))?/i) || n.match(/(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)/);
+  if(m){ r.h=_specNum(m[1]); r.l=_specNum(m[2]); r.p=_specNum(m[3]); }
+  return r;
+}
+// Ordini in cui quella speciale è stata venduta: per articolo, oppure per numero (i primi usavano il codice generico SPEC-BOTTE)
+function _specOrdini(p, ordini){
+  const n=_specNumeroCodice(p.id);
+  return (ordini||[]).filter(o=>{ const r=o.righe||[]; return r.some(x=>x.prodotto===p.id) || (n && +o.num===n && r.some(x=>/^spec/i.test(x.prodotto||''))); });
+}
+// Ricerca PURA: f = {forma, h, l, p, tol, testo}. Misura vuota = va bene qualsiasi.
+function _specCerca(lista, f, ordini){
+  const parole=String(f.testo||'').toLowerCase().split(/\s+/).filter(Boolean), chiesti=['h','l','p'].filter(k=>f[k]);
+  const base=lista.filter(p=>{
+    const s=p.speciale||{};
+    if(f.forma && s.forma!==f.forma) return false;
+    if(!parole.length) return true;
+    const pag=[p.id,p.nome,s.base,s.note,s.cartella,..._specOrdini(p,ordini).map(o=>o.num+' '+(o.cliente||''))].join(' ').toLowerCase();
+    return parole.every(w=>pag.includes(w));
+  });
+  if(!chiesti.length) return { chiesti, trovate:base.map(p=>({p, d:null})).sort((a,b)=>(_specNumeroCodice(b.p.id)||0)-(_specNumeroCodice(a.p.id)||0)), vicine:[] };
+  const conD=base.filter(p=>chiesti.every(k=>(p.speciale||{})[k])).map(p=>{ const d={}; let tot=0, max=0; chiesti.forEach(k=>{ d[k]=Math.round((p.speciale[k]-f[k])*10)/10; tot+=Math.abs(d[k]); max=Math.max(max,Math.abs(d[k])); }); return {p,d,tot,max}; }).sort((a,b)=>a.tot-b.tot);
+  const trovate=conD.filter(x=>x.max<=f.tol);
+  return { chiesti, trovate, vicine: trovate.length ? [] : conD.slice(0,3) };
+}
+function _specScarto(d){
+  const v=['h','l','p'].filter(k=>k in d && d[k]);
+  if(!v.length) return '<span class="badge badge-green">✓ stesse misure cercate</span>';
+  return '<span class="badge badge-amber">'+v.map(k=>k.toUpperCase()+' '+(d[k]>0?'+':'−')+_specCifra(Math.abs(d[k]))).join(' · ')+' cm</span>';
+}
+function _specScheda(x, ordini){
+  const p=x.p, s=p.speciale||{}, id=_esc(p.id).replace(/'/g,"\\'"), ord=_specOrdini(p,ordini), nc=(p.componenti||[]).length;
+  return `<div class="card spec-card">
+    <div class="spec-riga"><span class="badge badge-accent">${SPEC_FORME[s.forma]||'forma?'}</span>${s.base?`<span class="badge badge-gray">base ${_esc(s.base)}</span>`:''}${x.d?_specScarto(x.d):''}</div>
+    <div class="spec-mis">${_specCifra(s.h)} × ${_specCifra(s.l)} × ${_specCifra(s.p)} <small>cm (H × L × P)</small></div>
+    <div class="spec-nome"><b>${_esc(p.id)}</b> — ${_esc(p.nome)}</div>
+    ${s.note?`<div class="spec-note">${_esc(s.note)}</div>`:''}
+    <div class="spec-det">📁 ${s.cartella?`${_esc(s.cartella)} <button class="btn btn-sm" onclick="specCopia(this)" data-t="${_esc(s.cartella)}" title="Copia il nome della cartella dei disegni">Copia</button>`:'cartella disegni non indicata'}</div>
+    ${ord.slice(0,3).map(o=>`<div class="spec-det">🧾 <a href="#" onclick="editOrdine('${o.id}');return false">Ordine ${_esc(o.num)}</a> ${_esc(o.cliente||'')}${o.prezzoTotale?` · totale ${fmt(o.prezzoTotale)} €`:''}</div>`).join('')}${ord.length>3?`<div class="spec-det">e altri ${ord.length-3} ordini</div>`:''}
+    <div class="spec-azioni"><button class="btn btn-sm" onclick="showModalDistinta('${id}')">${nc?`Distinta (${nc})`:'Distinta vuota'}</button><button class="btn btn-sm" onclick="specModifica('${id}')">Misure</button><button class="btn btn-sm" onclick="duplicaProdotto('${id}')" title="Parti da questa per una nuova">Duplica</button></div>
+  </div>`;
+}
+function renderSpeciali(){
+  const box=document.getElementById('spec-lista'); if(!box) return;
+  const v=id=>(document.getElementById(id)||{}).value||'', lista=_specLista(DB.get('prodotti')), ordini=DB.get('ordini')||[];
+  document.getElementById('prod-tab-cat').classList.toggle('active',_prodVista==='cat');
+  document.getElementById('prod-tab-spec').classList.toggle('active',_prodVista==='spec');
+  document.getElementById('prod-tab-spec').textContent='Botti speciali ('+lista.length+')';
+  document.getElementById('prod-vista-cat').style.display=_prodVista==='cat'?'':'none';
+  document.getElementById('prod-vista-spec').style.display=_prodVista==='spec'?'':'none';
+  if(_prodVista!=='spec') return;
+  document.getElementById('spec-forme').innerHTML=[['','Tutte'],...Object.entries(SPEC_FORME)].map(([k,n])=>`<button class="btn ${_specForma===k?'btn-primary':''}" onclick="_specForma='${k}';renderSpeciali()">${n}</button>`).join('');
+  const r=_specCerca(lista,{ forma:_specForma, h:_specNum(v('spec-h')), l:_specNum(v('spec-l')), p:_specNum(v('spec-p')), tol:+v('spec-tol')||0, testo:v('spec-testo') },ordini);
+  const manca=lista.filter(p=>!_specCompleta(p));
+  document.getElementById('spec-manca').innerHTML=manca.length?`<div class="alert alert-amber" style="display:block"><b>${manca.length===1?'1 speciale è senza misure e non esce':manca.length+' speciali sono senza misure e non escono'} nelle ricerche.</b> Tocca per completare:<div class="spec-riga" style="margin-top:8px">${manca.map(p=>`<button class="btn btn-sm" onclick="specModifica('${_esc(p.id).replace(/'/g,"\\'")}')">${_esc(p.id)}</button>`).join('')}</div></div>`:'';
+  const griglia=a=>`<div class="spec-griglia">${a.map(x=>_specScheda(x,ordini)).join('')}</div>`;
+  box.innerHTML = r.trovate.length ? `<div class="spec-conta">${r.trovate.length===1?'1 botte già disegnata':r.trovate.length+' botti già disegnate'}</div>`+griglia(r.trovate)
+    : r.vicine.length ? `<div class="spec-conta"><b>Nessuna con queste misure.</b> Le più vicine da cui partire:</div>`+griglia(r.vicine)
+    : `<div class="card" style="text-align:center;color:var(--ink3)">Nessuna botte speciale trovata.</div>`;
+}
+function specAzzera(){ ['spec-h','spec-l','spec-p','spec-testo'].forEach(i=>{ document.getElementById(i).value=''; }); _specForma=''; renderSpeciali(); }
+function specCopia(b){ const t=b.dataset.t; if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(()=>{ b.textContent='✓ Copiato'; setTimeout(()=>{ b.textContent='Copia'; },1500); },()=>prompt('Copia a mano:',t)); else prompt('Copia a mano:',t); }
+
+// Scheda misure: articolo esistente (id) oppure nuova speciale (senza id)
+function specModifica(id){
+  const prodotti=DB.get('prodotti')||[], p=id?prodotti.find(x=>x.id===id):null; if(id && !p) return;
+  const s=(p&&p.speciale)||{}, prop=p&&!p.speciale?_specDalNome(p.nome):{}, val=k=>s[k]!=null?s[k]:prop[k], cifra=k=>val(k)?_specCifra(val(k)):'';
+  const basi=[...new Set(['STD','ECO','REF8','REF15','REF29DUO',..._specLista(prodotti).map(x=>(x.speciale||{}).base).filter(Boolean)])];
+  showModal(p?`Misure — ${_esc(p.id)}`:'Nuova botte speciale', `
+    ${prop.h||prop.forma?'<div class="alert alert-amber" style="display:block">Ho letto forma e misure dal nome dell\'articolo: controllale prima di salvare.</div>':''}
+    ${p?`<p style="font-size:13px;color:var(--ink2);margin-bottom:12px">${_esc(p.nome)}</p>`:`<div class="form-grid"><div class="form-group"><label>Codice *</label><input type="text" id="sp-id" placeholder="Es. SPEC-460"></div><div class="form-group"><label>Nome *</label><input type="text" id="sp-nome" placeholder="Es. Mezza botte 100x75x40"></div></div>`}
+    <div class="form-grid">
+      <div class="form-group"><label>Forma *</label><select id="sp-forma"><option value="">— scegli —</option>${Object.entries(SPEC_FORME).map(([k,n])=>`<option value="${k}" ${val('forma')===k?'selected':''}>${n}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Partita da</label><input type="text" id="sp-base" list="sp-basi" value="${_esc(s.base||'')}" placeholder="Es. STD, REF8"><datalist id="sp-basi">${basi.map(b=>`<option value="${_esc(b)}">`).join('')}</datalist></div>
+    </div>
+    <div class="spec-tre">
+      ${[['h','Altezza'],['l','Larghezza'],['p','Profondità']].map(([k,n])=>`<div class="form-group"><label>${n} cm *</label><input type="text" inputmode="decimal" id="sp-${k}" value="${cifra(k)}"></div>`).join('')}
+    </div>
+    <div class="form-group" style="margin-bottom:14px"><label>Accessori e modifiche</label><input type="text" id="sp-note" value="${_esc(s.note||'')}" placeholder="Es. cassetto, ripiano in più, frigo 73x43x45"></div>
+    <div class="form-group"><label>Cartella dei disegni</label><input type="text" id="sp-cartella" value="${_esc(s.cartella||'')}" placeholder="Es. 377 - Alessio Saccone"></div>
+  `, [{label:'Annulla',action:'closeModal()'},{label:'Salva',action:`specSalva(${p?`'${_esc(p.id).replace(/'/g,"\\'")}'`:'null'})`,primary:true}]);
+}
+function _specControlla(s){
+  if(!SPEC_FORME[s.forma]) return 'Scegli la forma.';
+  if(!s.h||!s.l||!s.p) return 'Servono altezza, larghezza e profondità.';
+  if(Math.max(s.h,s.l,s.p)>300) return 'Le misure vanno in centimetri: '+_specCifra(Math.max(s.h,s.l,s.p))+' sembra in millimetri.';
+  return '';
+}
+function specSalva(id){
+  const v=k=>(document.getElementById('sp-'+k)||{}).value||'', prodotti=DB.get('prodotti')||[];
+  const s={ forma:v('forma'), base:v('base').trim(), h:_specNum(v('h')), l:_specNum(v('l')), p:_specNum(v('p')), note:v('note').trim(), cartella:v('cartella').trim() };
+  const err=_specControlla(s); if(err){ alert(err); return; }
+  let p=id?prodotti.find(x=>x.id===id):null;
+  if(!p){
+    const cod=v('id').trim(), nome=v('nome').trim();
+    if(!cod||!nome){ alert('Codice e nome sono obbligatori.'); return; }
+    if(prodotti.some(x=>x.id.toLowerCase()===cod.toLowerCase())){ alert('Codice già esistente.'); return; }
+    p={ id:cod, nome, famiglia:'SPECIALI', prezzoBase:0, componenti:[] }; prodotti.push(p);
+  }
+  p.speciale=s; DB.set('prodotti',prodotti); closeModal(); renderProdotti();
+  if(!id) showModalDistinta(p.id);   // appena creata: si passa alla distinta
+}
+
+// Importa il vecchio registro Excel: celle copiate e incollate. Anteprima obbligatoria, niente parte da solo.
+let _specImp=[];
+function specLeggiExcel(testo, prodotti, ordini){
+  const lista=_specLista(prodotti), out=[];
+  String(testo||'').split(/\r?\n/).forEach(riga=>{
+    const c=riga.split('\t').map(x=>x.trim().replace(/\s+/g,' ')), i=c.findIndex(x=>/^(met|int|ang)$/i.test(x)); if(i<0) return;
+    const avvisi=[], mis=k=>{ let n=_specNum(c[i+k]); if(n>300){ avvisi.push(_specCifra(n)+' letto come '+_specCifra(n/10)+' cm'); n=n/10; } return n; };
+    const s={ forma:c[i].toUpperCase(), base:i>0?c[i-1]:'', h:mis(1), l:mis(2), p:mis(3), cartella:(c[i+4]||'').replace(/\s*-\s*$/,''), note:c[i+5]||'' };
+    const num=(s.cartella.match(/^\d+/)||[])[0]; let id='';
+    if(num){ const t=lista.find(p=>_specNumeroCodice(p.id)===+num); id=t?t.id:'+SPEC-'+num; }
+    else if(s.cartella.length>3){ const q=s.cartella.toLowerCase(), o=(ordini||[]).find(o=>String(o.cliente||'').toLowerCase().includes(q) && (o.righe||[]).some(x=>lista.some(p=>p.id===x.prodotto))); if(o) id=o.righe.find(x=>lista.some(p=>p.id===x.prodotto)).prodotto; }
+    const t=lista.find(p=>p.id===id);
+    if(t){ const n=_specDalNome(t.nome), k=['h','l','p'].filter(k=>n[k]&&s[k]&&n[k]!==s[k]); if(k.length) avvisi.push('il nome dell\'articolo dice '+[n.h,n.l,n.p].filter(Boolean).map(_specCifra).join('x')); if(n.forma&&n.forma!==s.forma) avvisi.push('il nome dell\'articolo dice '+SPEC_FORME[n.forma].toLowerCase()); if(t.speciale) avvisi.push('ha già le misure: verranno sostituite'); }
+    const err=_specControlla(s); if(err) avvisi.push(err+' Riga saltata.');
+    out.push({ s, id:err?'':id, err, avvisi });
+  });
+  return out;
+}
+function specImporta(){
+  showModal('Importa da Excel', `<p style="font-size:13px;color:var(--ink2);margin-bottom:10px">Nel tuo Excel seleziona tutta la tabella, copia (Ctrl+C) e incolla qui sotto (Ctrl+V). Prima di salvare vedi l'anteprima.</p>
+    <textarea id="sp-imp" style="width:100%;min-height:180px;font-family:var(--mono);font-size:12px" placeholder="Incolla qui…"></textarea>`,
+    [{label:'Annulla',action:'closeModal()'},{label:'Anteprima →',action:'specAnteprima()',primary:true}]);
+}
+function specAnteprima(){
+  const prodotti=DB.get('prodotti')||[]; _specImp=specLeggiExcel(document.getElementById('sp-imp').value,prodotti,DB.get('ordini')||[]);
+  if(!_specImp.length){ alert('Non trovo righe con forma e misure. Copia la tabella dall\'Excel, comprese le colonne FORMA, ALTEZZA, LARGHEZZA e PROFONDITA\'.'); return; }
+  const ids=_specLista(prodotti).map(p=>p.id);
+  showModal('Anteprima — '+_specImp.length+' righe', `<p style="font-size:13px;color:var(--ink2);margin-bottom:10px">Ogni riga completa l'articolo indicato. Cambialo se non è quello giusto.</p>`+_specImp.map((r,i)=>`<div class="spec-imp">
+      <div><b>${SPEC_FORME[r.s.forma]} ${_specCifra(r.s.h)} × ${_specCifra(r.s.l)} × ${_specCifra(r.s.p)}</b> · ${_esc(r.s.cartella||'senza cartella')}${r.s.note?`<br><span style="color:var(--ink3)">${_esc(r.s.note)}</span>`:''}${r.avvisi.map(a=>`<br><span style="color:var(--amber)">⚠ ${_esc(a)}</span>`).join('')}</div>
+      <select onchange="_specImp[${i}].id=this.value" ${r.err?'disabled':''}><option value="">— salta questa riga —</option>${r.id[0]==='+'?`<option value="${_esc(r.id)}" selected>Crea nuovo: ${_esc(r.id.slice(1))}</option>`:''}${ids.map(x=>`<option value="${_esc(x)}" ${x===r.id?'selected':''}>${_esc(x)}</option>`).join('')}</select></div>`).join(''),
+    [{label:'Annulla',action:'closeModal()'},{label:'Salva',action:'specImportaSalva()',primary:true}]);
+}
+function specImportaSalva(){
+  const buone=_specImp.filter(r=>r.id), doppi=buone.map(r=>r.id).filter((x,i,a)=>a.indexOf(x)!==i);
+  if(!buone.length){ alert('Nessuna riga da salvare.'); return; }
+  if(doppi.length){ alert('Due righe puntano allo stesso articolo: '+[...new Set(doppi)].join(', ').replace(/\+/g,'')+'. Correggine una.'); return; }
+  const prodotti=DB.get('prodotti')||[];
+  buone.forEach(r=>{
+    let p=prodotti.find(x=>x.id===r.id);
+    if(!p){ p={ id:r.id.slice(1), nome:({MET:'Mezza botte',INT:'Botte intera',ANG:'Botte angolare'})[r.s.forma]+' '+[r.s.h,r.s.l,r.s.p].map(_specCifra).join('x')+' cm', famiglia:'SPECIALI', prezzoBase:0, componenti:[] }; prodotti.push(p); }
+    p.speciale=r.s;
+  });
+  DB.set('prodotti',prodotti); closeModal(); renderProdotti();
 }
 
 function showModalDistinta(id) {
@@ -8975,6 +9177,7 @@ function duplicaProdotto(id) {
     id: nuovoCodice,
     nome: prod.nome + ' (copia)',
   };
+  if(copia.speciale) copia.speciale.cartella = '';   // i disegni della copia andranno in una cartella loro
   prodotti.push(copia);
   DB.set('prodotti', prodotti);
   renderProdotti();
