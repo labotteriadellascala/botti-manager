@@ -591,7 +591,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Backup completo con la contabilità, salvataggio automatico, ripristino del Registro">v4.01 — 28/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Backup anche di foto, PDF e DXF; ripristino voce per voce; salvataggi di prodotti e contatti più sicuri">v4.02 — 28/12/2026</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -949,7 +949,7 @@ td.fin-in{color:var(--green);font-weight:500}
   </div>
   <div class="card">
     <div class="card-title">Backup</div>
-    <p style="font-size:13px;color:var(--ink2);margin-bottom:12px">Contiene ordini, clienti, prodotti, materiali, lead, preventivi, fatture, costificazioni, ordini fornitore e timbrature. La contabilità del Registro c'è solo nel backup fatto da Andrea. Non contiene foto e PDF allegati, né password e chiavi.</p>
+    <p style="font-size:13px;color:var(--ink2);margin-bottom:12px">Contiene ordini, clienti, prodotti, materiali, lead, preventivi, fatture, costificazioni, ordini fornitore e timbrature. La contabilità del Registro c'è solo nel backup fatto da Andrea. Le password e le chiavi restano fuori. Foto, PDF e DXF vengono copiati dal salvataggio automatico, non dal file scaricato.</p>
     <div style="display:flex;flex-direction:column;gap:10px">
       <div style="border:1px solid var(--border2);border-radius:var(--radius);padding:14px 16px">
         <div style="font-size:13px;font-weight:500;margin-bottom:6px">💾 Salvataggio automatico</div>
@@ -961,13 +961,12 @@ td.fin-in{color:var(--green);font-weight:500}
         <button class="btn" onclick="esportaDati()" style="background:var(--green);color:#fff;border-color:var(--green)">Scarica backup</button>
       </div>
       <div style="border:1px solid var(--red);border-radius:var(--radius);padding:14px 16px">
-        <div style="font-size:13px;font-weight:500;color:var(--red);margin-bottom:4px">📥 Ripristina ordini e prodotti da un file</div>
-        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px"><strong>Solo in emergenza:</strong> cancella e riscrive ordini, clienti, prodotti e materiali online. Per il Registro usa «Ripristina Registro» nel Resoconto.</div>
-        <input type="file" id="import-file" accept=".json" style="display:none" onchange="importaDati(this)">
-        <button class="btn" onclick="document.getElementById('import-file').click()">Carica file backup</button>
+        <div style="font-size:13px;font-weight:500;color:var(--red);margin-bottom:4px">📥 Ripristina da un backup</div>
+        <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Confronta il file con i dati online e rimette solo quello che scegli tu. Non cancella niente. Per la contabilità usa «Ripristina Registro» nel Resoconto.</div>
+        <input type="file" id="import-file" accept=".json" style="display:none" onchange="ripApri(this)">
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="document.getElementById('import-file').click()">Scegli il file</button><button class="btn" onclick="bkRimettiAllegati()">Rimetti gli allegati mancanti</button></div><div id="rip-alleg" style="font-size:12px;margin-top:6px;color:var(--accent)"></div>
       </div>
     </div>
-    <div id="import-status" style="margin-top:10px;display:none"></div>
   </div>
   <div class="card">
     <div class="card-title">Canali ordine</div>
@@ -1403,7 +1402,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '4.01';
+window.APP_VERSION = '4.02';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -3321,25 +3320,37 @@ async function caricaMaterialiDaCloud(defaults) {
 }
 
 // ─── PRODOTTI ⇄ Supabase (tutto il catalogo; lo gestisce solo Andrea) ────────
-let _syncProdottiInCorso = false;
-async function sincronizzaProdotti(lista) {
-  if (_syncProdottiInCorso) return;
-  _syncProdottiInCorso = true;
-  try {
-    const { error: errDel } = await sb.from('prodotti').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    if (errDel) { console.error('✖ Errore pulizia prodotti:', errDel.message); return; }
-    if (lista && lista.length) {
-      const righe = lista.map(p => ({ codice: p.id || null, dati: p }));
-      const { error: errIns } = await sb.from('prodotti').insert(righe);
-      if (errIns) { console.error('✖ Errore salvataggio prodotti:', errIns.message); return; }
-    }
-    console.log('✔ Prodotti sincronizzati col cloud:', (lista||[]).length);
-  } catch (e) {
-    console.error('✖ Sincronizzazione prodotti fallita:', e);
-  } finally {
-    _syncProdottiInCorso = false;
-  }
+// ─── SALVATAGGIO MIRATO di prodotti, accessori e contatti (v4.02) ────────────
+// PRIMA: si svuotava tutta la tabella e la si riscriveva; una caduta di rete a metà lasciava il cloud vuoto.
+// ADESSO: si confronta con la fotografia dell'ultimo stato letto: prima si inserisce il nuovo, poi si aggiorna
+// il modificato, per ultimo si toglie SOLO ciò che hai tolto tu. Le righe aggiunte dai colleghi non si toccano.
+const _listaFoto = {};      // tabella → Map(chiave → JSON); manca = la lettura non è riuscita → non si salva
+const _LISTA_KEY = { prodotti:d=>d.id||d.nome||'', accessori:d=>d.id||d.nome||'', contatti:d=>d.id||[d.nome,d.telefono,d.email].map(x=>String(x||'').trim().toLowerCase()).join('|') };
+const _listaRiga = (t,d) => t==='contatti' ? { nome:d.nome||'', dati:d } : { codice:d.id||null, dati:d };
+function _listaMappa(t, arr, dati){ const m=new Map(), n={}; (arr||[]).forEach(x=>{ const k=_LISTA_KEY[t](dati(x)); n[k]=(n[k]||0)+1; m.set(k+'#'+n[k], x); }); return m; }   // chiavi doppie: numerate
+function _listaScatta(t, arr){ const m=_listaMappa(t,arr,x=>x); m.forEach((v,k)=>m.set(k,JSON.stringify(v))); _listaFoto[t]=m; }
+const _listaCoda = {};
+function _syncLista(t, lista){
+  const copia=JSON.parse(JSON.stringify(lista||[]));
+  _listaCoda[t]=(_listaCoda[t]||Promise.resolve()).then(()=>_syncListaOra(t,copia)).catch(e=>{ console.error('✖ Salvataggio '+t+':', e&&e.message);
+    alert('⚠ '+t.charAt(0).toUpperCase()+t.slice(1)+': la modifica NON è stata salvata online ('+((e&&e.message)||e)+').\n\nQuello che c\'era online è rimasto. Controlla la connessione, ricarica la pagina e riprova.'); });
+  return _listaCoda[t];
 }
+async function _syncListaOra(t, lista){
+  const foto=_listaFoto[t]; if(!foto) throw new Error('i dati non erano stati letti bene all\'apertura');
+  const righe=[]; for(let da=0;;da+=1000){ const { data, error }=await sb.from(t).select('id,dati').order('id').range(da,da+999); if(error) throw error; righe.push(...(data||[])); if(!data||data.length<1000) break; }
+  if(foto.size && !righe.length) throw new Error('il server non risponde con i dati: forse l\'accesso è scaduto');
+  const su=_listaMappa(t,righe,r=>r.dati||{}), giu=_listaMappa(t,lista,x=>x), nuovi=[];
+  for(const [k,d] of giu){ if(!su.has(k) && foto.get(k)!==JSON.stringify(d)) nuovi.push(_listaRiga(t,d)); }
+  if(nuovi.length){ const { error }=await sb.from(t).insert(nuovi); if(error) throw error; }
+  for(const [k,d] of giu){ if(su.has(k) && foto.get(k)!==JSON.stringify(d)){ const { error }=await sb.from(t).update(_listaRiga(t,d)).eq('id',su.get(k).id); if(error) throw error; } }
+  const via=[...foto.keys()].filter(k=>!giu.has(k) && su.has(k)).map(k=>su.get(k).id);
+  if(via.length){ const { error }=await sb.from(t).delete().in('id',via); if(error) throw error; }
+  _listaScatta(t, lista);
+}
+function sincronizzaProdotti(lista){ return _syncLista('prodotti', lista); }
+function sincronizzaAccessori(lista){ return _syncLista('accessori', lista); }
+function sincronizzaContatti(lista){ return _syncLista('contatti', lista); }
 
 async function caricaProdottiDaCloud(defaults) {
   const { data, error } = await sb.from('prodotti').select('*');
@@ -3356,31 +3367,12 @@ async function caricaProdottiDaCloud(defaults) {
     console.warn('⚠ prodotti: risposta vuota dal cloud — nessuna riscrittura');
   } else {
     _cache.prodotti = data.map(r => r.dati || { id: r.codice });
+    _listaScatta('prodotti', _cache.prodotti);
   }
   console.log('✔ Prodotti caricati dal cloud:', _cache.prodotti.length);
 }
 
 // ─── ACCESSORI ⇄ Supabase (tutto il listino; lo gestisce solo Andrea) ────────
-let _syncAccessoriInCorso = false;
-async function sincronizzaAccessori(lista) {
-  if (_syncAccessoriInCorso) return;
-  _syncAccessoriInCorso = true;
-  try {
-    const { error: errDel } = await sb.from('accessori').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    if (errDel) { console.error('✖ Errore pulizia accessori:', errDel.message); return; }
-    if (lista && lista.length) {
-      const righe = lista.map(a => ({ codice: a.id || null, dati: a }));
-      const { error: errIns } = await sb.from('accessori').insert(righe);
-      if (errIns) { console.error('✖ Errore salvataggio accessori:', errIns.message); return; }
-    }
-    console.log('✔ Accessori sincronizzati col cloud:', (lista||[]).length);
-  } catch (e) {
-    console.error('✖ Sincronizzazione accessori fallita:', e);
-  } finally {
-    _syncAccessoriInCorso = false;
-  }
-}
-
 async function caricaAccessoriDaCloud(defaults) {
   const { data, error } = await sb.from('accessori').select('*');
   if (error) {
@@ -3394,39 +3386,22 @@ async function caricaAccessoriDaCloud(defaults) {
     console.warn('⚠ accessori: risposta vuota dal cloud — nessuna riscrittura');
   } else {
     _cache.accessori = data.map(r => r.dati || { id: r.codice });
+    _listaScatta('accessori', _cache.accessori);
   }
   console.log('✔ Accessori caricati dal cloud:', _cache.accessori.length);
 }
 
 // ─── CONTATTI ⇄ Supabase (tutta la lista; CRM leggero) ───────────────────────
-let _syncContattiInCorso = false;
-async function sincronizzaContatti(lista) {
-  if (_syncContattiInCorso) return;
-  _syncContattiInCorso = true;
-  try {
-    const { error: errDel } = await sb.from('contatti').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    if (errDel) { console.error('✖ Errore pulizia contatti:', errDel.message); return; }
-    if (lista && lista.length) {
-      const righe = lista.map(c => ({ nome: c.nome || '', dati: c }));
-      const { error: errIns } = await sb.from('contatti').insert(righe);
-      if (errIns) { console.error('✖ Errore salvataggio contatti:', errIns.message); return; }
-    }
-    console.log('✔ Contatti sincronizzati col cloud:', (lista||[]).length);
-  } catch (e) {
-    console.error('✖ Sincronizzazione contatti fallita:', e);
-  } finally {
-    _syncContattiInCorso = false;
-  }
-}
-
 async function caricaContattiDaCloud() {
   const { data, error } = await sb.from('contatti').select('*');
   if (error) {
     console.error('✖ Errore caricamento contatti:', error.message);
-    _cache.contatti = [];
+    if (!Array.isArray(_cache.contatti)) _cache.contatti = [];
     return;
   }
-  _cache.contatti = (data || []).map(r => r.dati || { nome: r.nome });
+  if (!data.length && _listaFoto.contatti && _listaFoto.contatti.size) return;   // risposta vuota sospetta: tengo la copia in memoria
+  _cache.contatti = data.map(r => r.dati || { nome: r.nome });
+  _listaScatta('contatti', _cache.contatti);
   console.log('✔ Contatti caricati dal cloud:', _cache.contatti.length);
 }
 
@@ -6367,10 +6342,7 @@ async function deleteOrdine(id) {
   if(!confirm('Eliminare questo ordine?')) return;
   let ordini = DB.get('ordini')||[];
   const ord = ordini.find(o=>o.id===id);
-  // Elimino anche gli allegati dallo Storage (se fallisce, pazienza: restano orfani ma innocui)
-  if (ord && ord.allegati && ord.allegati.length) {
-    try { await sb.storage.from('allegati').remove(ord.allegati.map(a=>a.path)); } catch(e){}
-  }
+  // v4.02: gli allegati restano nello Storage, così un ordine cancellato per errore si recupera intero dal backup.
   // Cancello PRIMA dal cloud: se fallisce, non tolgo nulla dallo schermo (evito disallineamenti).
   if (ord && ord._id) {
     const { error } = await sb.from('ordini').delete().eq('id', ord._id);
@@ -12979,7 +12951,9 @@ async function bkAuto(aMano){
     const t=JSON.stringify(b), base='botti_backup_'+(b._contabilita?'':'senza_contabilita_');   // cartella condivisa: il file di Giulia non copre quello di Andrea
     await _bkScrivi(dir, base+'giorno_'+oggi.slice(8)+'.json', t);
     await _bkScrivi(dir, base+'mese_'+oggi.slice(0,7)+'.json', t);
-    _bkFatto(b); _bkStato({ giorno:oggi, ora:new Date().toTimeString().slice(0,5), cartella:dir.name, errore:'' });
+    _bkFatto(b); _bkPulsante('Allegati…'); const al=await _bkAllegati(dir, b.tabelle);
+    _bkStato({ giorno:oggi, ora:new Date().toTimeString().slice(0,5), cartella:dir.name, allegati:al.copiati, persi:al.persi.length, errore:al.errori?al.errori+' allegati su '+al.tot+' non copiati: riprovo tra un\'ora':'' });
+    if(aMano && al.errori) alert('Dati salvati, ma '+al.errori+' allegati su '+al.tot+' non sono stati copiati. Riprovo da solo più tardi.');
   }catch(e){ err((e&&e.name==='NotFoundError')?'la cartella non esiste più: sceglila di nuovo in Impostazioni':((e&&e.message)||String(e))); }
   finally{ _bkOccupato=false; _bkMostra(); }
 }
@@ -12994,94 +12968,113 @@ async function _bkMostra(){
   const box=document.getElementById('bk-auto'); if(!box) return;
   if(!_bkPuo()){ box.innerHTML='<div style="font-size:12px;color:var(--ink2)">Il salvataggio automatico funziona solo da computer, con Chrome o Edge. Da qui puoi scaricare il file.</div>'; return; }
   box.innerHTML = dir
-    ? `<div style="font-size:13px;margin-bottom:8px">${st.errore?`<span style="color:var(--red)">⚠ ${_esc(st.errore)}.</span>`:'✓ Attivo.'} Cartella: <b>${_esc(dir.name)}</b>${st.giorno?` · ultimo salvataggio ${fmtDate(st.giorno)} alle ${_esc(st.ora||'')}`:''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="bkAuto(true)">Salva adesso</button><button class="btn btn-sm btn-ghost" onclick="bkScegli()">Cambia cartella</button></div>`
+    ? `<div style="font-size:13px;margin-bottom:8px">${st.errore?`<span style="color:var(--red)">⚠ ${_esc(st.errore)}.</span>`:'✓ Attivo.'} Cartella: <b>${_esc(dir.name)}</b>${st.giorno?` · ultimo salvataggio ${fmtDate(st.giorno)} alle ${_esc(st.ora||'')}`:''}${st.allegati!=null?` · ${st.allegati} allegati copiati`:''}${st.persi?` · <span style="color:var(--red)">${st.persi} già mancanti online</span>`:''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="bkAuto(true)">Salva adesso</button><button class="btn btn-sm btn-ghost" onclick="bkScegli()">Cambia cartella</button></div>`
     : `<div style="font-size:13px;margin-bottom:8px"><span style="color:var(--red)">Non attivo.</span> Scegli una cartella su OneDrive: ogni giorno, alla prima apertura, il gestionale ci salva una copia da solo.</div><button class="btn btn-sm btn-primary" onclick="bkScegli()">Scegli la cartella</button>`;
 }
 
-async function importaDati(input) {
-  const file = input.files[0];
-  if(!file) return;
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    try {
-      const data = JSON.parse(e.target.result);
-      if(!data._app || data._app !== 'BottiManager') {
-        mostraStatoImport('error', '❌ File non valido — assicurati di usare un backup generato da Botti Manager.');
-        input.value = '';
-        return;
-      }
-
-      // Conferma esplicita: questa operazione sovrascrive TUTTO ciò che è nel cloud.
-      const nOrd = (data.ordini||[]).length;
-      const nOE = (data.ordiniEvento||[]).length;
-      const nCont = (data.contatti||[]).length;
-      const conferma = confirm(
-        'IMPORTAZIONE NEL CLOUD\n\n' +
-        'Questo caricherà nel database online:\n' +
-        '• ' + nOrd + ' ordini\n' +
-        '• ' + nOE + ' ordini evento\n' +
-        '• ' + nCont + ' contatti\n' +
-        '• prodotti, accessori, materiali, impostazioni\n\n' +
-        'ATTENZIONE: sostituirà completamente i dati attualmente nel cloud.\n\n' +
-        'Procedere?'
-      );
-      if (!conferma) { input.value = ''; mostraStatoImport('error', 'Importazione annullata.'); return; }
-
-      // v4.01: prima di svuotare le tabelle, copia completa di quello che c'è adesso
-      const prima = await _bkPrepara();
-      if (!prima.b || prima.problemi.length) { mostraStatoImport('error', '❌ Non riesco a fare la copia di sicurezza dei dati attuali ('+prima.problemi.join(', ')+'): non ho toccato niente.'); return; }
-      _bkScarica(JSON.stringify(prima.b), 'botti_backup_PRIMA_dell_importazione_'+_bkOggi()+'.json');
-      if ((prompt('Ho scaricato una copia dei dati attuali.\n\nI collegamenti degli ordini con fatture e Registro si perdono: usalo solo in emergenza.\n\nScrivi IMPORTA per confermare:')||'').trim().toUpperCase() !== 'IMPORTA') { mostraStatoImport('error', 'Importazione annullata.'); return; }
-      mostraStatoImport('success', '⏳ Importazione in corso… non chiudere la pagina.');
-
-      // 1) SVUOTO le tabelle cloud (via i dati di prova) ──────────────────────
-      const tabelle = ['ordini','ordini_evento','contatti','prodotti','accessori','materiali'];
-      for (const t of tabelle) {
-        await sb.from(t).delete().neq('id','00000000-0000-0000-0000-000000000000');
-      }
-
-      // 2) CARICO i dati veri, scrivendoli correttamente in ogni tabella ──────
-      // Impostazioni (canali/famiglie/colori)
-      for (const k of SEZIONI_IMPOSTAZIONI) {
-        if (data[k]) { _cache[k] = data[k]; await salvaImpostazione(k, data[k]); }
-      }
-      // Prodotti, accessori, materiali, contatti (tutta-la-lista)
-      if (data.prodotti)  { _cache.prodotti = data.prodotti;  await sincronizzaProdotti(data.prodotti); }
-      if (data.accessori) { _cache.accessori = data.accessori; await sincronizzaAccessori(data.accessori); }
-      if (data.materiali) { _cache.materiali = data.materiali; await sincronizzaMateriali(data.materiali); }
-      if (data.contatti)  { _cache.contatti = data.contatti;  await sincronizzaContatti(data.contatti); }
-      // Ordini: creo ognuno come nuovo (senza _id) così Supabase assegna id e numero
-      if (data.ordini) {
-        const ordPuliti = data.ordini.map(o => { const c = Object.assign({}, o); delete c._id; delete c.id; return c; });
-        _cache.ordini = ordPuliti;
-        for (const o of ordPuliti) { await salvaOrdineSingolo(o); }
-      }
-      // Ordini evento: creo ognuno come nuovo
-      if (data.ordiniEvento) {
-        const oePuliti = data.ordiniEvento.map(o => { const c = Object.assign({}, o); delete c._id; return c; });
-        _cache.ordiniEvento = oePuliti;
-        for (const oe of oePuliti) { await creaOrdineEventoSingolo(oe); }
-      }
-
-      mostraStatoImport('success', '✓ Importazione completata nel cloud. Ricarico la pagina…');
-      setTimeout(()=>location.reload(), 1500);
-    } catch(err) {
-      console.error('Errore import:', err);
-      mostraStatoImport('error', '❌ Errore durante l\'importazione: ' + err.message);
-    }
-  };
-  reader.readAsText(file);
-  input.value = '';
+// ── Allegati (v4.02): foto, PDF e DXF copiati uno per uno nella sottocartella «allegati» ──
+// Il file online non cambia mai (percorso con codice casuale): se la copia c'è già, non si riscarica. Mai cancellati dalla cartella.
+function _bkRefs(tab){ const m=new Map(), via=x=>{ if(!x||typeof x!=='object') return; if(!Array.isArray(x) && typeof x.path==='string' && /^[\w.-]+\/[\w./-]+$/.test(x.path) && !x.path.split('/').includes('..')) m.set(x.path, x.nome||x.file||''); Object.values(x).forEach(via); };
+  ['ordini','ordini_evento','materiali','preventivi','ordini_fornitore','contatti'].forEach(t=>via(tab[t])); return m; }
+function _bkLocale(path){ const p=path.split('/'), f=p.pop(), m=f.match(/^([a-z0-9]+-[a-z0-9]+-)(.*)$/i); return { dir:p, file: m ? m[1]+m[2].slice(-40) : f.slice(-60) }; }   // nome corto: Windows ha un limite
+async function _bkDir(dir, parti, crea){ for(const x of parti) dir=await dir.getDirectoryHandle(x,{create:!!crea}); return dir; }
+async function _bkCopia(dir, path){ try{ const l=_bkLocale(path), f=await (await (await _bkDir(dir,['allegati',...l.dir])).getFileHandle(l.file)).getFile(); return f.size ? f : null; }catch(e){ if(e.name==='NotFoundError') return null; throw e; } }
+async function _bkCoda(lista, n, fn){ const c=[...lista]; await Promise.all(Array.from({length:n},async()=>{ while(c.length) await fn(c.shift()); })); }
+async function _bkAllegati(dir, tabelle){
+  const refs=[..._bkRefs(tabelle).keys()], r={ tot:refs.length, copiati:0, nuovi:0, persi:[], errori:0 };
+  await _bkCoda(refs, 4, async path=>{
+    try{
+      if(await _bkCopia(dir,path)){ r.copiati++; return; }
+      const q=await fetch(_urlAllegato(path)+'?b='+Date.now(),{cache:'no-store'});
+      if(q.status===400 || q.status===404){ r.persi.push(path); return; }
+      if(!q.ok) throw new Error('risposta '+q.status);
+      const b=await q.blob(); if(!b.size) throw new Error('file vuoto');
+      const l=_bkLocale(path); await _bkScrivi(await _bkDir(dir,['allegati',...l.dir],true), l.file, b); r.copiati++; r.nuovi++;
+    }catch(e){ r.errori++; console.error('Allegato '+path+':', e&&e.message); }
+  });
+  return r;
+}
+// rimette online gli allegati che mancano, prendendoli dalla cartella di backup
+async function bkRimettiAllegati(){
+  const dir=_bkPuo()&&await _bkCartella(); if(!dir){ alert('Serve la cartella del salvataggio automatico: aprila dal PC in cui l\'hai scelta.'); return; }
+  if(await dir.queryPermission({mode:'readwrite'})!=='granted' && await dir.requestPermission({mode:'readwrite'})!=='granted') return;
+  const st=document.getElementById('rip-alleg'); if(st) st.textContent='Controllo…';
+  try{
+    const { b }=await _bkPrepara(); if(!b){ alert('Accesso scaduto: esci e rientra nel gestionale.'); return; }
+    const refs=[..._bkRefs(b.tabelle).keys()]; let rimessi=0, assenti=0, err=0;
+    await _bkCoda(refs, 4, async path=>{ try{
+      const q=await fetch(_urlAllegato(path)+'?b='+Date.now(),{method:'HEAD',cache:'no-store'}); if(q.ok) return; if(q.status!==400&&q.status!==404) throw new Error('risposta '+q.status);
+      const f=await _bkCopia(dir,path); if(!f){ assenti++; return; }
+      const e=path.split('.').pop().toLowerCase(), tipo={pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png'}[e]||'text/plain';
+      const { error }=await sb.storage.from('allegati').upload(path, new Blob([await f.arrayBuffer()],{type:tipo}), { contentType:tipo, upsert:false }); if(error) throw error; rimessi++;
+    }catch(e){ err++; console.error('Allegato '+path+':', e&&e.message); } });
+    alert('Allegati controllati: '+refs.length+'.\nRimessi online: '+rimessi+'.'+(assenti?'\nSenza copia nella cartella: '+assenti+'.':'')+(err?'\nNon riusciti: '+err+', riprova.':''));
+  }catch(e){ alert('Non riuscito: '+((e&&e.message)||e)); }
+  finally{ if(st) st.textContent=''; }
 }
 
-function mostraStatoImport(tipo, msg) {
-  const el = document.getElementById('import-status');
-  if(!el) return;
-  el.style.display = 'block';
-  el.className = tipo==='success' ? 'alert alert-green' : 'alert alert-red';
-  el.textContent = msg;
-  if(tipo==='success') setTimeout(()=>{ el.style.display='none'; }, 5000);
+// ── Ripristino (v4.02): confronta il file con quello che c'è online e rimette SOLO le voci spuntate ──
+// Non cancella mai niente e conserva i codici originali, quindi i legami ordine ⇄ fattura ⇄ preventivo restano.
+const _RIP_NOMI={ ordini:'Ordini', ordini_evento:'Ordini evento', contatti:'Contatti', prodotti:'Prodotti', accessori:'Accessori', materiali:'Materiali', lead_marketing:'Lead', preventivi:'Preventivi', botti_fatture:'Fatture', costificazioni:'Costificazioni', ordini_fornitore:'Ordini fornitore', dipendenti:'Dipendenti', timbrature:'Timbrature', impostazioni:'Impostazioni' };
+const _RIP_ORDINE=['dipendenti','contatti','prodotti','accessori','materiali','lead_marketing','ordini','ordini_evento','preventivi','botti_fatture','costificazioni','ordini_fornitore','timbrature','impostazioni'];   // prima chi è richiamato dagli altri
+function _ripCanon(x){ if(Array.isArray(x)) return x.map(_ripCanon); if(!x||typeof x!=='object') return x; const o={}; Object.keys(x).sort().forEach(k=>{ if(!['updated_at','_id','_updatedAt','_rev','_modDa','_modIl'].includes(k)) o[k]=_ripCanon(x[k]); }); return o; }
+const _ripFoto=(t,r)=>{ const c={...r}; if(_LISTA_KEY[t]) delete c.id; return JSON.stringify(_ripCanon(c)); };
+function _ripNome(t,r){ const d=r.dati||{}, g=s=>s?fmtDate(String(s).slice(0,10)):'', q={
+  ordini:()=>'N. '+r.num+' · '+(r.cliente||'')+' · '+(r.stato||''), ordini_evento:()=>(r.num||'')+' · '+(d.cliente||d.nome||''), contatti:()=>r.nome||d.nome, prodotti:()=>(r.codice||'')+' · '+(d.nome||''), accessori:()=>(r.codice||'')+' · '+(d.nome||''),
+  materiali:()=>r.nome, lead_marketing:()=>g(r.data||r.created_at)+' · '+(r.nome||r.contatto||'')+' · '+(r.stato||''), preventivi:()=>(r.numero||'')+' · '+(r.cliente_nome||r.stato||''), botti_fatture:()=>(r.numero_completo||'')+' · '+g(r.data)+' · '+fmt(Number(r.totale)||0)+' €', costificazioni:()=>r.codice||d.nome||r.id,
+  ordini_fornitore:()=>(r.numero||g(r.created_at))+' · '+((r.fornitore_snapshot||{}).nome||r.stato||''), dipendenti:()=>r.nome, timbrature:()=>new Date(r.ts).toLocaleString('it-IT').slice(0,17)+' · '+(r.tipo||''), impostazioni:()=>r.id }[t];
+  return String((q&&q())||r.id); }
+let _rip=null;
+async function ripApri(inp){
+  const f=inp.files[0]; inp.value=''; if(!f) return;
+  let j; try{ j=JSON.parse(await f.text()); }catch(e){ alert('Il file non è leggibile o è rovinato.'); return; }
+  if(!j || j._app!=='BottiManager' || !j.tabelle){ alert(j&&j._app==='BottiManager'?'Questo backup è del vecchio tipo (prima della versione 4.01): non si può ripristinare in modo sicuro da qui. Conservalo e chiedi aiuto.':'Non è un backup del gestionale.'); return; }
+  showModal('Ripristina da un backup','<div style="padding:20px 0">Confronto il file con i dati online…</div>',[{label:'Annulla',action:'closeModal()'}]);
+  try{
+    const { b, problemi }=await _bkPrepara(); if(!b || problemi.length){ closeModal(); alert('Non riesco a leggere bene i dati di adesso ('+problemi.join(', ')+'): non tocco niente.'); return; }
+    const tutto=x=>({ ...x.tabelle, impostazioni:Object.keys(x.impostazioni||{}).filter(k=>!/^fin_/.test(k)&&!BK_SEGRETI.includes(k)).map(k=>({id:k,valore:x.impostazioni[k]})) });
+    const F=tutto(j), O=tutto(b), sez=[];
+    _RIP_ORDINE.forEach(t=>{ if(!Array.isArray(F[t])) return;
+      const m=(a)=>_LISTA_KEY[t]?_listaMappa(t,a,r=>r.dati||{}):new Map(a.map(r=>[String(r.id),r])), on=m(O[t]||[]), voci=[];
+      m(F[t]).forEach((r,k)=>{ const c=on.get(k); if(!c) voci.push({r,manca:true}); else if(_ripFoto(t,r)!==_ripFoto(t,c)) voci.push({r,c}); });
+      if(voci.length) sez.push({ t, voci:voci.sort((x,y)=>(y.manca?1:0)-(x.manca?1:0)) }); });
+    _rip={ sez, prima:b, data:j._data }; _ripMostra();
+  }catch(e){ closeModal(); alert('Confronto non riuscito: '+((e&&e.message)||e)); }
 }
+function _ripMostra(){
+  const n=_rip.sez.reduce((s,x)=>s+x.voci.filter(v=>v.on).length,0);
+  const corpo=_rip.sez.map((x,i)=>{ const ma=x.voci.filter(v=>v.manca).length, di=x.voci.length-ma;
+    return `<details ${x.aperto?'open':''} ontoggle="_rip.sez[${i}].aperto=this.open" style="border:1px solid var(--border2);border-radius:var(--radius);margin-bottom:8px"><summary style="padding:12px;cursor:pointer;font-size:14px"><b>${_RIP_NOMI[x.t]}</b> — ${[ma?`<span style="color:var(--red)">${ma} non più online</span>`:'',di?di+' cambiati dopo':''].filter(Boolean).join(', ')}</summary>
+     <div style="padding:0 12px 10px;max-height:260px;overflow:auto">${ma?`<button class="btn btn-sm" style="margin-bottom:6px" onclick="_ripTutti(${i})">Spunta tutti quelli non più online</button>`:''}${x.voci.slice(0,500).map((v,k)=>`<label style="display:flex;gap:10px;align-items:center;min-height:38px;font-size:13px;border-top:1px solid var(--border)"><input type="checkbox" style="width:20px;height:20px;flex:none" ${v.on?'checked':''} onchange="_rip.sez[${i}].voci[${k}].on=this.checked;_ripConta()"><span style="min-width:0;overflow-wrap:anywhere">${_esc(_ripNome(x.t,v.r))} <span style="color:${v.manca?'var(--red)':'var(--ink3)'};font-size:11px">${v.manca?'non più online':'torna com\'era'}</span></span></label>`).join('')}</div></details>`; }).join('');
+  showModal('Ripristina da un backup',`<p style="font-size:13px;color:var(--ink2);margin-bottom:12px">Backup del <b>${fmtDate(String(_rip.data||'').slice(0,10))}</b>. Spunta solo quello che vuoi rimettere: il resto non cambia e niente viene cancellato. «Cambiati dopo» sono spesso modifiche normali fatte da voi.</p>${corpo||'<p>Tutto quello che c\'è nel file è già online, uguale.</p>'}<div id="rip-stato" style="font-size:13px;color:var(--accent)"></div>`,
+    [{label:'Chiudi',action:'closeModal()'}].concat(corpo?[{label:`<span id="rip-n">Ripristina (${n})</span>`,action:'ripEsegui()',primary:true}]:[]));
+}
+function _ripTutti(i){ _rip.sez[i].voci.slice(0,500).forEach(v=>{ if(v.manca) v.on=true; }); _rip.sez[i].aperto=true; _ripMostra(); }
+function _ripConta(){ const e=document.getElementById('rip-n'); if(e) e.textContent='Ripristina ('+_rip.sez.reduce((s,x)=>s+x.voci.filter(v=>v.on).length,0)+')'; }
+// colonne calcolate dal database (es. numeri automatici): non si possono scrivere, le tolgo e riprovo
+async function _ripScrivi(fa, riga){ const r={...riga}; for(let i=0;i<6;i++){ const { data, error }=await fa(r); if(!error) return data; const c=(String(error.message).match(/column "(\w+)"/)||[])[1]; if((error.code==='428C9'||/non-DEFAULT|can only be updated to DEFAULT/i.test(error.message)) && c in r && c!=='id') delete r[c]; else throw error; } throw new Error('colonne non scrivibili'); }
+async function ripEsegui(){
+  if(!_rip || _rip.corre) return; const n=_rip.sez.reduce((s,x)=>s+x.voci.filter(v=>v.on).length,0); if(!n){ alert('Spunta almeno una voce.'); return; }
+  _bkScarica(JSON.stringify(_rip.prima),'botti_backup_PRIMA_del_ripristino_'+_bkOggi()+'.json');
+  if((prompt('Ho scaricato una copia dei dati di adesso.\n\nSto per rimettere '+n+' voci dal backup.\nScrivi RIPRISTINA per confermare:')||'').trim().toUpperCase()!=='RIPRISTINA') return;
+  _rip.corre=true; let fatti=0; const ko=[], st=document.getElementById('rip-stato');
+  for(const x of _rip.sez) for(const v of x.voci){ if(!v.on) continue;
+    try{
+      const lista=!!_LISTA_KEY[x.t], riga={...v.r}; if(lista) delete riga.id;
+      if(v.manca){
+        const d=await _ripScrivi(r=>sb.from(x.t).insert(r).select().single(), riga);
+        // il database può assegnare da sé il numero dell'ordine: controllo e rimetto quello originale
+        if(d && !lista){ const dif={}; Object.keys(riga).forEach(k=>{ if(k!=='updated_at' && k!=='id' && JSON.stringify(_ripCanon(d[k]))!==JSON.stringify(_ripCanon(riga[k]))) dif[k]=riga[k]; });
+          if(Object.keys(dif).length) await _ripScrivi(r=>Object.keys(r).length?sb.from(x.t).update(r).eq('id',d.id).select().single():{data:d}, dif); }
+      } else { delete riga.id; delete riga.updated_at; const d=await _ripScrivi(r=>sb.from(x.t).update(r).eq('id',v.c.id).select(), riga); if(!d||!d.length) throw new Error('riga non trovata'); }
+      v.on=false; fatti++; if(st) st.textContent='Rimesse '+fatti+' di '+n+'…';
+    }catch(e){ ko.push(_RIP_NOMI[x.t]+' '+_ripNome(x.t,v.r)+': '+((e&&e.message)||e)); }
+  }
+  _rip.corre=false;
+  alert('Rimesse '+fatti+' voci su '+n+'.'+(ko.length?'\n\nNon riuscite:\n'+ko.slice(0,8).join('\n')+(ko.length>8?'\n… e altre '+(ko.length-8):''):'')+'\n\nOra ricarico la pagina. Se mancano foto o PDF, usa «Rimetti gli allegati mancanti».');
+  location.reload();
+}
+
 // ─── CONTATTI ─────────────────────────────────────────────────────────────────
 function getContatti() { return DB.get('contatti')||[]; }
 function saveContatti(list) { DB.set('contatti', list); }
@@ -14186,7 +14179,7 @@ async function avviaApp() {
   // Presa in carico lead: memorizza l'utente loggato e conta i lead da contattare per il badge
   try { const _s = await sb.auth.getSession(); window.__UTENTE_EMAIL__ = (_s && _s.data && _s.data.session && _s.data.session.user) ? _s.data.session.user.email : null; } catch(e){ window.__UTENTE_EMAIL__ = null; }
   try { const { count } = await sb.from('lead_marketing').select('*', { count:'exact', head:true }).is('contattato_at', null); window.__leadDaContattare = count || 0; } catch(e){ window.__leadDaContattare = 0; }
-  _bkMostra(); setTimeout(()=>bkAuto(false), 8000);   // backup automatico del giorno, senza rallentare l'apertura
+  _bkMostra(); setTimeout(()=>bkAuto(false), 8000); setInterval(()=>bkAuto(false), 3600000);   // backup automatico del giorno, senza rallentare l'apertura
   try { await caricaPreventivi(); } catch(e){}   // preventivi in cache: il badge conta anche gli accettati
   aggiornaBadgeLead();             // badge col numero di lead ancora da contattare
   _plAutoControlla();              // v3.81: spedizioni pagate su Packlink mentre il gestionale era chiuso
