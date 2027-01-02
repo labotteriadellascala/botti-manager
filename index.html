@@ -611,7 +611,7 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <h1>Botti<br>Manager</h1>
     <p>gestionale produzione</p>
     <!-- Solo numero versione (scelta Andrea 29/08/2026): la descrizione della release va nel title (tooltip), non nel testo. -->
-    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Botti speciali: miniatura nelle schede">v4.05 — 28/12/2026</p>
+    <p style="margin-top:6px;font-size:10px;color:rgba(245,240,232,0.35);letter-spacing:0.05em" title="Procedure di lavorazione: testi, foto e stampa dell'opuscolo">v4.06 — 02/01/2027</p>
   </div>
   <nav class="nav">
     <div class="nav-section">Principale</div>
@@ -647,6 +647,10 @@ body.nest-modo .content:not(.split-on), body.nest-modo .split-pane{padding-botto
     <div class="nav-item" onclick="nav('ordini-fornitore',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 4v4h-7V8z"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/></svg>
       Ordini fornitore
+    </div>
+    <div class="nav-item" onclick="nav('procedure',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 012-2h14v16H6a2 2 0 00-2 2V5z"/><path d="M4 21h16M9 8h7M9 12h5"/></svg>
+      Procedure
     </div>
     <div class="nav-section">Archivio</div>
     <div class="nav-item" onclick="nav('prodotti',this)">
@@ -1144,6 +1148,7 @@ td.fin-in{color:var(--green);font-weight:500}
 <div class="page" id="page-promemoria">
   <div id="promemoria-container"></div>
 </div>
+<div class="page" id="page-procedure"><div id="proc-root"></div></div>
 <div class="page" id="page-scheda"></div>
 
 </div><!-- /content -->
@@ -1442,7 +1447,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 //   1) questa costante APP_VERSION
 //   2) la riga versione in sidebar (cerca "v2." nell'HTML, ~riga 548)
 //   3) il file version.json nella radice del repo
-window.APP_VERSION = '4.05';
+window.APP_VERSION = '4.06';
 
 // Chiusura ordine dall'officina (da QR scheda): chiama la funzione sicura Supabase chiudi_ordine.
 // Sta in questo blocco perché qui c'è 'sb'. La pagina/bottone sono creati da renderChiusura (altro blocco).
@@ -4212,7 +4217,7 @@ function nav(page, el) {
     'prodotti':'Prodotti e distinte base','accessori-listino':'Listino accessori',
     'impostazioni':'Impostazioni','ordini-evento':'Ordini Evento',
     'contatti':'Contatti','lead':'Registro Lead','calcolo-prezzi':'Calcolo prezzi','costificatore':'Costificatore','ordini-fornitore':'Ordini fornitore','promemoria':'Promemoria',
-    'timbrature':'Timbrature','finanze':'Registro Finanziario','mastrini':'Mastrini'
+    'timbrature':'Timbrature','finanze':'Registro Finanziario','mastrini':'Mastrini','procedure':'Procedure'
   };
   document.getElementById('topbar-title').textContent = titles[page]||'';
 
@@ -4259,6 +4264,7 @@ function nav(page, el) {
   if(page==='promemoria') renderPromemoria();
   if(page==='finanze') renderFinanze();
   if(page==='mastrini') renderMastrini();
+  if(page==='procedure') renderProcedure();
 
   // v3.41 dividi schermo: ricompone le due metà (nav ha appena azzerato le classi
   // active) e, se le metà si sono scambiate, ridisegna anche la destra.
@@ -4280,7 +4286,7 @@ const _SPLIT_TITOLI = {
   'lead':'Lead','nuovo-ordine':'Nuovo ordine','produzione':'Piano produzione','materiali':'Materiali',
   'ordini-fornitore':'Ordini fornitore','prodotti':'Prodotti','accessori-listino':'Listino accessori',
   'impostazioni':'Impostazioni','calcolo-prezzi':'Calcolo prezzi','costificatore':'Costificatore',
-  'promemoria':'Promemoria','finanze':'Registro Finanziario','mastrini':'Mastrini','timbrature':'Timbrature'
+  'promemoria':'Promemoria','finanze':'Registro Finanziario','mastrini':'Mastrini','timbrature':'Timbrature','procedure':'Procedure'
 };
 window._splitPag2 = null;      // pagina della metà destra/bassa (null = schermo intero)
 let _SPLIT_ORDINE = null;      // ordine originale delle pagine nel DOM (per richiuderle al loro posto)
@@ -4308,6 +4314,7 @@ function _splitRender(p){
   else if(p==='promemoria') renderPromemoria();
   else if(p==='finanze') renderFinanze();
   else if(p==='mastrini') renderMastrini();
+  else if(p==='procedure') renderProcedure();
 }
 function _splitCapDxHtml(){
   const prim = window._paginaCorrente || 'dashboard';
@@ -13226,7 +13233,7 @@ async function bkAuto(aMano){
     const t=JSON.stringify(b), base='botti_backup_'+(b._contabilita?'':'senza_contabilita_');   // cartella condivisa: il file di Giulia non copre quello di Andrea
     await _bkScrivi(dir, base+'giorno_'+oggi.slice(8)+'.json', t);
     await _bkScrivi(dir, base+'mese_'+oggi.slice(0,7)+'.json', t);
-    _bkFatto(b); _bkPulsante('Allegati…'); const al=await _bkAllegati(dir, b.tabelle);
+    _bkFatto(b); _bkPulsante('Allegati…'); const al=await _bkAllegati(dir, { ...b.tabelle, procedure:b.impostazioni.procedure });
     _bkStato({ giorno:oggi, ora:new Date().toTimeString().slice(0,5), cartella:dir.name, allegati:al.copiati, persi:al.persi.length, errore:al.errori?al.errori+' allegati su '+al.tot+' non copiati: riprovo tra un\'ora':'' });
     if(aMano && al.errori) alert('Dati salvati, ma '+al.errori+' allegati su '+al.tot+' non sono stati copiati. Riprovo da solo più tardi.');
   }catch(e){ err((e&&e.name==='NotFoundError')?'la cartella non esiste più: sceglila di nuovo in Impostazioni':((e&&e.message)||String(e))); }
@@ -13250,7 +13257,7 @@ async function _bkMostra(){
 // ── Allegati (v4.02): foto, PDF e DXF copiati uno per uno nella sottocartella «allegati» ──
 // Il file online non cambia mai (percorso con codice casuale): se la copia c'è già, non si riscarica. Mai cancellati dalla cartella.
 function _bkRefs(tab){ const m=new Map(), via=x=>{ if(!x||typeof x!=='object') return; if(!Array.isArray(x) && typeof x.path==='string' && /^[\w.-]+\/[\w./-]+$/.test(x.path) && !x.path.split('/').includes('..')) m.set(x.path, x.nome||x.file||''); Object.values(x).forEach(via); };
-  ['ordini','ordini_evento','prodotti','materiali','preventivi','ordini_fornitore','contatti'].forEach(t=>via(tab[t])); return m; }
+  ['ordini','ordini_evento','prodotti','materiali','preventivi','ordini_fornitore','contatti','procedure'].forEach(t=>via(tab[t])); return m; }
 function _bkLocale(path){ const p=path.split('/'), f=p.pop(), m=f.match(/^([a-z0-9]+-[a-z0-9]+-)(.*)$/i); return { dir:p, file: m ? m[1]+m[2].slice(-40) : f.slice(-60) }; }   // nome corto: Windows ha un limite
 async function _bkDir(dir, parti, crea){ for(const x of parti) dir=await dir.getDirectoryHandle(x,{create:!!crea}); return dir; }
 async function _bkCopia(dir, path){ try{ const l=_bkLocale(path), f=await (await (await _bkDir(dir,['allegati',...l.dir])).getFileHandle(l.file)).getFile(); return f.size ? f : null; }catch(e){ if(e.name==='NotFoundError') return null; throw e; } }
@@ -13276,7 +13283,7 @@ async function bkRimettiAllegati(){
   const st=document.getElementById('rip-alleg'); if(st) st.textContent='Controllo…';
   try{
     const { b }=await _bkPrepara(); if(!b){ alert('Accesso scaduto: esci e rientra nel gestionale.'); return; }
-    const refs=[..._bkRefs(b.tabelle).keys()]; let rimessi=0, assenti=0, err=0;
+    const refs=[..._bkRefs({ ...b.tabelle, procedure:b.impostazioni.procedure }).keys()]; let rimessi=0, assenti=0, err=0;
     await _bkCoda(refs, 4, async path=>{ try{
       const q=await fetch(_urlAllegato(path)+'?b='+Date.now(),{method:'HEAD',cache:'no-store'}); if(q.ok) return; if(q.status!==400&&q.status!==404) throw new Error('risposta '+q.status);
       const f=await _bkCopia(dir,path); if(!f){ assenti++; return; }
@@ -14448,6 +14455,7 @@ async function avviaApp() {
     }
   }catch(e){}
   _splitTopbarUI();
+  if(window.procDaQr) procDaQr();   // aperto dal QR dell'opuscolo
   mostraPromemoriaBackup();        // promemoria backup giornaliero (dopo che i dati sono caricati)
   aggiornaBadgePromemoria();       // badge col numero di promemoria di oggi/scaduti
   mostraAvvisoPromemoria();        // avviso in alto se ci sono promemoria di oggi o scaduti
@@ -17766,6 +17774,259 @@ window.renderFinResoconto = renderResoconto;
   setInterval(controlla, 300000);   // ogni 5 minuti: cerca una nuova versione
   setInterval(function(){ if(trovato) ricaricaSeSicuro(); }, 30000);  // trovata: ricarica appena è sicuro
   setTimeout(controlla, 4000);      // primo controllo poco dopo l'avvio, senza rallentare il boot
+})();
+</script>
+
+<style>
+#proc-root{max-width:860px;margin:0 auto}
+.proc-barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.proc-voce{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);padding:13px 14px;margin-bottom:8px;cursor:pointer;color:var(--ink)}
+.proc-voce:hover{border-color:var(--accent2)}
+.proc-voce>b{font-family:var(--mono);font-size:12px;color:var(--accent);flex:0 0 54px}.proc-voce>span{flex:1;min-width:0;font-size:15px;font-weight:500}.proc-voce small{display:block;font-weight:400;font-size:12px;color:var(--ink2);margin-top:2px}
+.proc-gr{font-size:12px;font-weight:600;color:var(--ink2);margin:18px 0 8px}
+.proc-fase{background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);margin-bottom:16px;overflow:hidden}
+.proc-fase-h{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--pc);color:#fff}.proc-fase-h h3{flex:1;min-width:0;font-size:16px;font-weight:600}.proc-fase-h .btn{background:#fff;color:var(--ink);border-color:#fff}
+.proc-corpo{padding:4px 14px 14px}.proc-corpo>p{margin:10px 0;line-height:1.45}
+.proc-ps{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid var(--border);font-size:15px;line-height:1.4}.proc-ps>b{flex:0 0 26px;color:var(--pc);font-size:17px;line-height:1.25}.proc-ps>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.proc-ok{color:var(--green);font-size:13px;margin-top:3px}.proc-cas{background:var(--ink);color:#fff;font-size:11px;padding:2px 7px;border-radius:4px;white-space:nowrap}.proc-vuoto{color:var(--ink3);font-style:italic}
+.proc-rif{display:inline-block;margin:6px 6px 0 0;padding:6px 10px;border:1px solid var(--pc);color:var(--pc);background:#fff;border-radius:6px;font-weight:600;font-size:12px;cursor:pointer}
+.proc-foto{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.proc-foto figure{border:2px solid var(--border2);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;background:#fff}.proc-foto .si{border-color:var(--green)}.proc-foto .no{border-color:var(--red)}
+.proc-foto img{width:100%;height:170px;object-fit:cover;display:block;cursor:zoom-in}.proc-foto img.dis{object-fit:contain;padding:6px}.proc-foto figcaption{font-size:13px;padding:7px 9px;flex:1}.proc-foto .btn{justify-content:center}
+.proc-vf{height:90px;display:flex;align-items:center;justify-content:center;color:var(--ink3);font-size:13px;background:var(--bg)}.proc-az{display:flex;gap:6px;flex-wrap:wrap;padding:0 9px 9px}
+#proc-ed{position:fixed;inset:0;z-index:120;background:var(--bg);display:flex;flex-direction:column}#proc-ed>header,#proc-ed>footer{display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--bg2)}#proc-ed>header b{flex:1;font-size:16px}#proc-ed>footer{justify-content:flex-end;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+#proc-ed>div{flex:1;overflow-y:auto;padding:14px}#proc-ed>div>*{max-width:720px;margin-left:auto;margin-right:auto}
+#proc-ed input[type=text],#proc-ed textarea,#proc-ed select{font-size:16px;background:#fff}#proc-ed textarea{min-height:52px}#proc-ed label{display:block;font-family:var(--sans);margin-bottom:10px}#proc-ed label>input[type=text],#proc-ed label>textarea,#proc-ed label>select{margin-top:4px}
+.proc-ec{background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;margin-bottom:12px}.proc-ec-h{display:flex;gap:6px;align-items:center;margin-bottom:8px}.proc-ec-h b{flex:1}.proc-ec-h .btn{min-width:40px;justify-content:center}
+.proc-tab{overflow-x:auto}.proc-tab table{width:100%;border-collapse:collapse}.proc-tab th,.proc-tab td{border:1px solid var(--border2);padding:8px;text-align:left;font-size:13px;white-space:pre-line}
+@media(max-width:768px){.proc-foto img{height:130px}}
+</style>
+<script>
+// ─── PROCEDURE DI LAVORAZIONE (v4.06) ────────────────────────────────────────
+// Unica fonte delle procedure: si leggono, si modificano (testi e foto) e si stampano da qui.
+// Dati in impostazioni 'procedure': { docs:[…] }. tipo pro = fasi con passaggi, is = istruzione, tb = tabella.
+// I TESTI NON stanno nel codice (index.html è scaricabile da chiunque): la prima volta si caricano da file.
+// Foto nello Storage, bucket «allegati», cartella procedure/. Una foto tolta resta nello Storage.
+// Le finestre di modifica rileggono sempre il cloud e riscrivono SOLO la scheda toccata.
+(function(){
+const COL=['#8B3A1A','#A85A18','#7A5C00','#2D6A4F','#1E5A8C','#5B3A6E'], CH='procedure';
+let D=null, APERTO=null, ERR='', ED=null, coda=Promise.resolve();
+const $=i=>document.getElementById(i), id=()=>Math.random().toString(36).slice(2,9), cl=x=>JSON.parse(JSON.stringify(x));
+const tx=s=>_esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+const lett=i=>String.fromCharCode(65+i), doc=(d,c)=>(d.docs||[]).find(x=>x.cod===c);
+const unita=(d,c,f)=>{ const x=doc(d,c); return x ? (f ? (x.fasi||[]).find(y=>y.id===f) : x) : null; };
+const urlFoto=f=>f.path?_urlAllegato(f.path):(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(f.img||'')?f.img:'');
+const riferimenti=s=>String(s||'').toUpperCase().match(/\b(?:IS|TB|PRO)-\d+\b/g)||[];
+function richiami(d,cod){   // passaggi delle PRO che richiamano la scheda: calcolati, così restano giusti se si aggiunge un passaggio
+  return (d.docs||[]).filter(x=>x.tipo==='pro').map(x=>{ let n=0; const l=[]; (x.fasi||[]).forEach(f=>f.passi.forEach(p=>{ n++; if(riferimenti(p.rif).includes(cod)) l.push(n); })); return l.length?x.cod+': '+l.join(', '):''; }).filter(Boolean).join(' · ');
+}
+const quando=u=>u&&u.mod?new Date(u.mod.il).toLocaleDateString('it-IT')+(u.mod.da?', '+u.mod.da:''):'';
+
+async function sessione(){ try{ const s=await sb.auth.getSession(); return (s.data.session&&s.data.session.user.email)||''; }catch(e){ return ''; } }
+async function leggi(){
+  const { data, error }=await sb.from('impostazioni').select('valore').eq('id',CH).maybeSingle(); if(error) throw new Error(error.message);
+  if(!data && !await sessione()) throw new Error('accesso scaduto: esci e rientra nel gestionale');
+  return data&&data.valore&&Array.isArray(data.valore.docs)?data.valore:null;
+}
+function salva(fn){ const r=coda.then(()=>_salva(fn)); coda=r.catch(()=>{}); return r; }
+async function _salva(fn){
+  const cur=await leggi(); if(!cur) throw new Error('le procedure non si leggono dal cloud, ricarica la pagina');
+  const u=fn(cur); if(u) u.mod={ il:new Date().toISOString(), da:nomeUtente(await sessione()) };
+  const { data, error }=await sb.from('impostazioni').upsert({ id:CH, valore:cur }).select('id'); if(error) throw new Error(error.message);
+  if(!data||!data.length) throw new Error('il server non ha confermato il salvataggio');
+  D=cur; disegna();
+}
+
+window.renderProcedure=async function(){
+  const r=$('proc-root'); if(!r) return;
+  if(!D) r.innerHTML='<div class="empty">Carico le procedure…</div>'; else disegna();
+  try{ D=await leggi(); ERR=''; }catch(e){ ERR=(e&&e.message)||'controlla la connessione'; }
+  if(!ED) disegna();
+};
+function disegna(){
+  const r=$('proc-root'); if(!r) return;
+  const avv=ERR?`<div class="card" style="color:var(--red)">Procedure non aggiornate: ${_esc(ERR)}. <button class="btn btn-sm" onclick="renderProcedure()">Riprova</button></div>`:'';
+  if(!D){ r.innerHTML=avv||`<div class="card"><p style="margin-bottom:12px">Non ci sono ancora procedure. Carica il file <b>procedure-iniziali.json</b>.</p><label class="btn btn-primary" style="font-family:var(--sans);color:#fff">Carica il file<input type="file" accept=".json,application/json" style="display:none" onchange="procImporta(this)"></label></div>`; return; }
+  const d=APERTO&&doc(D,APERTO); r.innerHTML=avv+(d?scheda(d):elenco());
+}
+function elenco(){
+  const g=(t,k)=>{ const l=D.docs.filter(x=>x.tipo===k); return l.length?`<div class="proc-gr">${t}</div>`+l.map(x=>{
+    const n=(x.fasi||[]).reduce((s,f)=>s+f.passi.length,0), q=k==='pro'?(n?n+' passaggi':'Da scrivere'):k==='is'?(x.gruppi.some(y=>y.passi.some(p=>p.t))?(x.postazione||''):'Da scrivere'):(x.righe.some(y=>y.slice(1).some(Boolean))?'':'Valori da compilare');
+    return `<button class="proc-voce" onclick="procApri('${_esc(x.cod)}')"><b>${_esc(x.cod)}</b><span>${_esc(x.titolo)}${q?`<small>${_esc(q)}</small>`:''}</span><span style="flex:none" aria-hidden="true">›</span></button>`; }).join(''):''; };
+  return `<div class="proc-barra"><button class="btn btn-primary" onclick="procStampa()">Stampa l'opuscolo</button></div>`+g('Procedure per finitura','pro')+g('Istruzioni specifiche','is')+g('Tabelle dei valori','tb');
+}
+function fotoHtml(d,u,fid,pre){
+  return (u.foto||[]).length?`<div class="proc-foto">${u.foto.map((f,i)=>{ const s=urlFoto(f), a=`'${_esc(d.cod)}','${fid||''}','${_esc(f.id)}'`;
+    return `<figure class="${f.tipo==='si'||f.tipo==='no'?f.tipo:''}">${s?`<img class="${f.path?'':'dis'}" src="${_esc(s)}" alt="${_esc(f.t)}" loading="lazy" onclick="procZoom(this.src)">`:`<div class="proc-vf">${_esc(pre+(i+1))}, senza foto</div>`}<figcaption>${f.tipo==='si'?'<b style="color:var(--green)">Giusto.</b> ':f.tipo==='no'?'<b style="color:var(--red)">Sbagliato.</b> ':''}${tx(f.t)}</figcaption>
+    <div class="proc-az"><label class="btn btn-sm" style="font-family:var(--sans);margin:0;color:var(--ink)">${s?'Cambia':'Aggiungi foto'}<input type="file" accept="image/*" style="display:none" onchange="procFoto(this,${a})"></label>${f.path?`<button class="btn btn-sm" onclick="procTogliFoto(${a})">Togli</button>`:''}</div></figure>`; }).join('')}</div>`:'';
+}
+function scheda(d){
+  const rif=s=>riferimenti(s).map(c=>`<button class="proc-rif" onclick="procApri('${c}')">${c}</button>`).join('');
+  let h=`<div class="proc-barra"><button class="btn" onclick="procApri('')">‹ Tutte</button><span style="flex:1"></span><button class="btn" onclick="procStampa('${_esc(d.cod)}')">Stampa</button><button class="btn ${d.tipo==='pro'?'':'btn-primary'}" onclick="procModifica('${_esc(d.cod)}','')">${d.tipo==='pro'?'Titolo e nota':'Modifica'}</button></div>
+  <div style="margin-bottom:14px"><div style="font-family:var(--mono);font-size:12px;color:var(--ink2)">${_esc(d.cod)}${quando(d)?' · modificata il '+_esc(quando(d)):''}</div><h2 style="font-size:22px;line-height:1.2">${_esc(d.titolo)}</h2>${d.intro?`<p style="margin-top:6px;line-height:1.45">${tx(d.intro)}</p>`:''}</div>`;
+  if(d.tipo==='pro'){ let n=0;
+    h+=d.fasi.map((f,i)=>`<section class="proc-fase" style="--pc:${COL[i%6]}"><div class="proc-fase-h"><h3>${lett(i)}. ${_esc(f.nome)}</h3><button class="btn btn-sm" onclick="procModifica('${_esc(d.cod)}','${_esc(f.id)}')">Modifica</button></div><div class="proc-corpo">${f.passi.map(p=>`<div class="proc-ps"><b>${++n}</b><div>${p.cas?'<span class="proc-cas">Con cassetto</span> ':''}${tx(p.t)}${p.c?`<div class="proc-ok"><b>Controllo:</b> ${tx(p.c)}</div>`:''}${rif(p.rif)}</div></div>`).join('')}${fotoHtml(d,f,f.id,lett(i))}</div></section>`).join('');
+    const mod=D.docs.find(x=>x.tipo==='pro'&&x.cod!==d.cod&&x.fasi.length);
+    h+=`<div class="proc-barra"><button class="btn" onclick="procNuovaFase('${_esc(d.cod)}')">+ Aggiungi una fase</button>${!d.fasi.length&&mod?`<button class="btn" onclick="procCopia('${_esc(mod.cod)}','${_esc(d.cod)}')">Parti dalle fasi di ${_esc(mod.cod)}</button>`:''}</div>`;
+  } else if(d.tipo==='is'){ let n=0; const ri=richiami(D,d.cod);
+    h+=`<section class="proc-fase" style="--pc:#8B3A1A"><div class="proc-corpo">${d.postazione?`<p><b>Copia in:</b> ${tx(d.postazione)}</p>`:''}${ri?`<p><b>Passaggi:</b> ${_esc(ri)}</p>`:''}<p><b>Attrezzi e materiali:</b> ${d.attrezzi?tx(d.attrezzi):'<span class="proc-vuoto">da scrivere</span>'}</p>
+    ${d.gruppi.map(g=>`${g.titolo?`<h3 style="font-size:15px;margin-top:16px">${_esc(g.titolo)}</h3>`:''}${g.passi.map(p=>`<div class="proc-ps"><b>${++n}</b><div>${p.t?tx(p.t):'<span class="proc-vuoto">da scrivere</span>'}</div></div>`).join('')}`).join('')}${d.fin?`<p class="proc-ok" style="font-size:14px"><b>Controllo finale:</b> ${tx(d.fin)}</p>`:''}${fotoHtml(d,d,'',d.cod+'-')}</div></section>`;
+  } else h+=`<div class="card proc-tab"><table><tr>${d.colonne.map(c=>`<th>${_esc(c)}</th>`).join('')}</tr>${d.righe.map(r=>`<tr>${d.colonne.map((_,i)=>`<td>${tx(r[i])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  return h;
+}
+function avviso(t,e){ alert(t+': '+((e&&e.message)||'controlla la connessione')+'.'); }
+window.procApri=c=>{ APERTO=c||null; disegna(); const x=document.querySelector('#page-procedure').parentElement; if(x) x.scrollTop=0; };
+window.procZoom=s=>{ const x=document.createElement('div'); x.style.cssText='position:fixed;inset:0;z-index:130;background:rgba(28,26,22,.94);display:flex;align-items:center;justify-content:center;padding:10px'; x.innerHTML=`<img src="${_esc(s)}" alt="" style="max-width:100%;max-height:100%;background:#fff">`; x.onclick=()=>x.remove(); document.body.appendChild(x); };
+
+// ── Prima importazione: solo se nel cloud non c'è ancora niente ──
+window.procImporta=async function(inp){
+  const f=inp.files[0]; inp.value=''; if(!f) return;
+  try{
+    let j; try{ j=JSON.parse(await f.text()); }catch(e){ throw new Error('il file non è quello giusto'); }
+    if(!Array.isArray(j.docs)||!j.docs.length||!j.docs.every(x=>/^(PRO|IS|TB)-\d+$/.test(x.cod)&&(x.tipo==='pro'?Array.isArray(x.fasi):x.tipo==='is'?Array.isArray(x.gruppi):x.tipo==='tb'&&Array.isArray(x.righe)&&Array.isArray(x.colonne)))) throw new Error('il file non è quello giusto');
+    if(!await sessione()) throw new Error('accesso scaduto: esci e rientra nel gestionale');
+    const { error }=await sb.from('impostazioni').insert({ id:CH, valore:{docs:j.docs} }); if(error) throw new Error(error.code==='23505'?'ci sono già, ricarica la pagina':error.message);
+    await renderProcedure();
+  }catch(e){ avviso('Procedure non caricate',e); }
+};
+
+// ── Foto ──
+window.procFoto=async function(inp,c,f,k){
+  const file=inp.files[0]; inp.value=''; if(!file) return; const lab=inp.parentElement, t=lab.firstChild; t.textContent='Carico…'; lab.style.pointerEvents='none';
+  try{
+    if(!/^image\//.test(file.type||'')) throw new Error('il file non è una foto');
+    const blob=await _comprimiImmagine(file,1600), path='procedure/'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)+'-'+_sanNomeFile(c)+'.jpg';
+    const { error }=await sb.storage.from('allegati').upload(path, blob, { contentType:'image/jpeg', upsert:false }); if(error) throw new Error(error.message);
+    await salva(cur=>{ const u=unita(cur,c,f), x=u&&u.foto.find(y=>y.id===k); if(!x) throw new Error('il riquadro non c\'è più, ricarica la pagina'); x.path=path; return u; });
+  }catch(e){ avviso('Foto non salvata',e); disegna(); }
+};
+window.procTogliFoto=async function(c,f,k){
+  if(!confirm('Togliere la foto da questo riquadro?')) return;
+  try{ await salva(cur=>{ const u=unita(cur,c,f), x=u&&u.foto.find(y=>y.id===k); if(!x) throw new Error('il riquadro non c\'è più, ricarica la pagina'); delete x.path; return u; }); }catch(e){ avviso('Foto non tolta',e); }
+};
+
+// ── Fasi ──
+window.procNuovaFase=async function(c){
+  const n=prompt('Nome della nuova fase:'); if(!n||!n.trim()) return; const fid=id();
+  try{ await salva(cur=>{ const u={ id:fid, nome:n.trim(), passi:[], foto:[] }; doc(cur,c).fasi.push(u); return u; }); procModifica(c,fid); }catch(e){ avviso('Fase non aggiunta',e); }
+};
+window.procCopia=async function(da,a){
+  if(!confirm('Copio in '+a+' tutte le fasi di '+da+', senza le foto. Poi correggi quello che cambia. Procedo?')) return;
+  try{ await salva(cur=>{ const x=doc(cur,a); if(x.fasi.length) throw new Error('ci sono già delle fasi'); x.fasi=cl(doc(cur,da).fasi).map(f=>{ f.id=id(); delete f.mod; f.passi.forEach(p=>p.id=id()); f.foto.forEach(y=>{ y.id=id(); delete y.path; }); return f; }); return x; }); }catch(e){ avviso('Fasi non copiate',e); }
+};
+
+// ── Modifica: schermata intera, una scheda per volta ──
+window.procModifica=function(c,f){ const u=unita(D,c,f); if(!u) return; const d=doc(D,c);
+  ED={ c, f, k:f?'fase':d.tipo, u:cl(u), prima:JSON.stringify(u), mod:JSON.stringify(u.mod||null) }; if(ED.k==='pro') delete ED.u.fasi;
+  const x=document.createElement('div'); x.id='proc-ed'; document.body.appendChild(x); ED.base=null; editor(); leggiCampi(); ED.base=JSON.stringify(ED.u); };
+const campo=(l,p,v,area)=>`<label>${l}${area?`<textarea data-p="${p}" rows="2">${_esc(v)}</textarea>`:`<input type="text" data-p="${p}" value="${_esc(v)}">`}</label>`;
+const testa=(t,lista,i,n)=>`<div class="proc-ec-h"><b>${t}</b>${i>0?`<button class="btn btn-sm" aria-label="Sposta su" onclick="procOp('su','${lista}',${i})">↑</button>`:''}${i<n-1?`<button class="btn btn-sm" aria-label="Sposta giù" onclick="procOp('giu','${lista}',${i})">↓</button>`:''}<button class="btn btn-sm" aria-label="Elimina" onclick="procOp('via','${lista}',${i})">✕</button></div>`;
+function editor(){
+  const u=ED.u, k=ED.k; let h='';
+  const passi=(l,base,da)=>l.map((p,i)=>`<div class="proc-ec">${testa('Passaggio '+(da+i+1),base,i,l.length)}${campo('Cosa fare',base+'.'+i+'.t',p.t,1)}${k==='fase'?campo('Controllo',base+'.'+i+'.c',p.c,1)+campo('Vedi (esempio: IS-02, TB-01)',base+'.'+i+'.rif',p.rif)+`<label style="display:flex;gap:10px;align-items:center;margin:0;min-height:36px"><input type="checkbox" data-p="${base}.${i}.cas" ${p.cas?'checked':''} style="width:20px;height:20px"> Solo con cassetto</label>`:''}</div>`).join('')+`<div><button class="btn" style="margin-bottom:16px" onclick="procOp('piu','${base}')">+ Aggiungi passaggio</button></div>`;
+  if(k==='fase'){ h+=`<div>${campo('Nome della fase','nome',u.nome)}</div>`; let da=0; for(const f of doc(D,ED.c).fasi){ if(f.id===ED.f) break; da+=f.passi.length; } h+=passi(u.passi,'passi',da); }
+  else { h+=`<div>${campo('Titolo','titolo',u.titolo)}${k!=='is'?campo('Nota sotto il titolo','intro',u.intro,1):campo('Dove sta la copia','postazione',u.postazione)+campo('Attrezzi e materiali','attrezzi',u.attrezzi,1)}</div>`;
+    if(k==='is'){ let n=0; u.gruppi.forEach((g,i)=>{ h+=`<div>${campo('Titolo del gruppo (facoltativo)','gruppi.'+i+'.titolo',g.titolo)}</div>`+passi(g.passi,'gruppi.'+i+'.passi',n); n+=g.passi.length; }); h+=`<div>${campo('Controllo finale','fin',u.fin,1)}</div>`; }
+    if(k==='tb') h+=u.righe.map((r,i)=>`<div class="proc-ec">${testa('Riga '+(i+1),'righe',i,u.righe.length)}${u.colonne.map((c,j)=>campo(_esc(c),'righe.'+i+'.'+j,r[j],j===0)).join('')}</div>`).join('')+`<div><button class="btn" onclick="procOp('piu','righe')">+ Aggiungi riga</button></div>`; }
+  if(u.foto) h+=`<div style="font-weight:600;margin-bottom:8px">Riquadri per le foto</div>`+u.foto.map((f,i)=>`<div class="proc-ec">${testa('Riquadro '+(i+1),'foto',i,u.foto.length)}${campo('Didascalia','foto.'+i+'.t',f.t)}<label>Tipo<select data-p="foto.${i}.tipo">${[['','Spiegazione'],['si','Giusto'],['no','Sbagliato']].map(o=>`<option value="${o[0]}" ${o[0]===(f.tipo||'')?'selected':''}>${o[1]}</option>`).join('')}</select></label></div>`).join('')+`<div><button class="btn" onclick="procOp('piu','foto')">+ Aggiungi riquadro</button></div>`;
+  if(k==='fase') h+=`<div style="margin:28px auto 10px"><button class="btn btn-danger" onclick="procEliminaFase()">Elimina tutta la fase</button></div>`;
+  h+=`<div style="font-size:13px;color:var(--ink2);margin-top:14px">Per il grassetto metti la parola tra due asterischi: **così**.</div>`;
+  const x=$('proc-ed'), c=x.children[1], y=c?c.scrollTop:0;
+  x.innerHTML=`<header><b>${_esc(ED.c)}${k==='fase'?', '+_esc(u.nome):''}</b></header><div>${h}</div><footer><button class="btn" onclick="procChiudi()">Annulla</button><button class="btn btn-primary" id="proc-salva" onclick="procSalva()">Salva</button></footer>`; document.querySelectorAll('#proc-ed textarea').forEach(a=>{ const alza=()=>{ a.style.height='auto'; a.style.height=(a.scrollHeight+2)+'px'; }; a.addEventListener('input',alza); alza(); });
+  x.children[1].scrollTop=y;
+}
+function nodo(p){ return p.split('.').reduce((o,k)=>o[k],ED.u); }
+function leggiCampi(){ document.querySelectorAll('#proc-ed [data-p]').forEach(e=>{ const p=e.dataset.p.split('.'), k=p.pop(), o=p.length?nodo(p.join('.')):ED.u; o[k]=e.type==='checkbox'?(e.checked?1:0):e.value.trim(); }); }
+window.procOp=function(op,base,i){
+  leggiCampi(); const l=nodo(base);
+  if(op==='via'){ const v=l[i], pieno=Array.isArray(v)?v.some(Boolean):(v.t||v.path||v.img); if(pieno&&!confirm('Eliminare questa voce? Diventa definitivo quando premi Salva.')) return; l.splice(i,1); }
+  if(op==='su') l.splice(i-1,0,l.splice(i,1)[0]); if(op==='giu') l.splice(i+1,0,l.splice(i,1)[0]);
+  if(op==='piu') l.push(base==='righe'?ED.u.colonne.map(()=>''):base==='foto'?{id:id(),t:'',tipo:''}:{id:id(),t:'',c:'',rif:'',cas:0});
+  editor(); if(op==='piu'){ const a=document.querySelectorAll(`#proc-ed [data-p^="${base}.${l.length-1}."]`)[0]; if(a){ a.scrollIntoView({block:'center'}); a.focus(); } }
+};
+function chiudi(){ const x=$('proc-ed'); if(x) x.remove(); ED=null; }
+window.procChiudi=function(){ leggiCampi(); if(JSON.stringify(ED.u)!==ED.base && !confirm('Chiudere senza salvare le modifiche?')) return; chiudi(); disegna(); };
+window.procSalva=async function(){
+  leggiCampi(); const e=ED, u=cl(e.u), b=$('proc-salva');
+  if(e.k==='fase'){ if(!u.nome){ alert('Scrivi il nome della fase.'); return; } u.passi=u.passi.filter(p=>p.t||p.c); } else if(!u.titolo){ alert('Scrivi il titolo.'); return; }
+  const tutti=[].concat(u.passi||[]).map(p=>p.rif).join(' '), manca=riferimenti(tutti).filter(c=>!doc(D,c)); if(manca.length){ alert('Nel campo «Vedi» c\'è una scheda che non esiste: '+[...new Set(manca)].join(', ')+'.'); return; }
+  b.disabled=true; b.textContent='Salvo…';
+  try{
+    await salva(cur=>{ const v=unita(cur,e.c,e.f); if(!v) throw new Error('la scheda non c\'è più nel cloud');
+      if(JSON.stringify(v.mod||null)!==e.mod && !confirm('Intanto '+((v.mod&&v.mod.da)||'qualcuno')+' ha modificato questa scheda. Se continui, resta la tua versione. Continuo?')) throw new Error('annullato, le tue modifiche sono ancora aperte');
+      (u.foto||[]).forEach(f=>{ const o=(v.foto||[]).find(y=>y.id===f.id); if(o){ if(o.path) f.path=o.path; else delete f.path; } });
+      Object.assign(v,u); return v; });
+    chiudi(); disegna();
+  }catch(x){ avviso('Modifiche non salvate',x); const q=$('proc-salva'); if(q){ q.disabled=false; q.textContent='Salva'; } }
+};
+window.procEliminaFase=async function(){
+  const e=ED; if(!confirm('Eliminare tutta la fase «'+e.u.nome+'» con i suoi passaggi? Non si può annullare.')) return;
+  try{ await salva(cur=>{ const d=doc(cur,e.c); d.fasi=d.fasi.filter(f=>f.id!==e.f); return d; }); chiudi(); disegna(); }catch(x){ avviso('Fase non eliminata',x); }
+};
+
+// ── Stampa A4: le pagine si allungano da sole se aggiungi passaggi o foto ──
+window.procStampa=function(c){
+  const w=window.open('','_blank'); if(!w){ alert('Il browser ha bloccato la finestra di stampa: consenti i popup per il gestionale.'); return; }
+  w.document.open(); w.document.write(procHtml(D,c)); w.document.close();
+};
+function procHtml(D,solo){
+  const base=location.origin+location.pathname, pg=(cod,h,o)=>{ o=o||{}; return `<div class="pg ${o.cls||''}${o.cp?'cp':''}" data-cod="${o.ind||''}" style="--c:${o.col||'#1C1A16'}"${o.tab?` data-tab="${o.tab}" data-top="${o.top}"`:''}><div class="co">${h}</div>${o.cls?'':`<footer><span>${cod||''}</span><span>${o.mod?'Aggiornata il '+new Date(o.mod.il).toLocaleDateString('it-IT'):'Bozza di prova'}</span><b></b></footer>`}</div>`; };
+  const fig=(l,pre)=>{ let h=''; for(let i=0;i<(l||[]).length;i+=2) h+=`<div class="foto">${l.slice(i,i+2).map((f,j)=>{ const s=urlFoto(f); return `<figure class="${f.tipo==='si'||f.tipo==='no'?f.tipo:''}">${s?`<img class="${f.path?'':'dis'}" src="${_esc(s)}">`:`<div class="vuota"><b>${_esc(pre+(i+j+1))}</b><span>spazio foto</span></div>`}<figcaption>${f.tipo==='si'?'<b>Giusto.</b> ':f.tipo==='no'?'<b>Sbagliato.</b> ':''}${tx(f.t)}</figcaption></figure>`; }).join('')}</div>`; return h; };
+  const ps=(n,p)=>p.t?`<div class="ps"><b>${n}</b><div><p>${p.cas?'<b class="cas">Con cassetto</b> ':''}${tx(p.t)}</p>${p.c?`<p class="ok"><b>Controllo:</b> ${tx(p.c)}</p>`:''}</div>${riferimenti(p.rif).length?`<span class="rif">${riferimenti(p.rif).join('<br>')}</span>`:''}</div>`:`<div class="riga"><b>${n}</b></div>`;
+  const righe=k=>'<div class="riga"></div>'.repeat(k), tab=(c,r,cls)=>`<table class="${cls||''}"><thead><tr>${c.map(x=>`<th>${_esc(x)}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${c.map((_,i)=>`<td>${x[i]||''}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const ord=['pro','tb','is'], docs=ord.flatMap(t=>D.docs.filter(x=>x.tipo===t)), usa=solo?docs.filter(x=>x.cod===solo):docs; let H='';
+  if(!solo){
+    const q=qrcode(0,'M'); q.addData(base+'#procedure'); q.make(); const n=q.getModuleCount(); let p=''; for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(q.isDark(y,x)) p+=`M${x+4} ${y+4}h1v1h-1z`;
+    H+=pg('',`<img class="logo" src="${base.replace(/[^/]*$/,'')}img/logo-bianco.png"><div class="tit"><h1>Procedure di lavorazione</h1><p>Produzione botti</p></div><div class="cop"><div>Stampato il ${new Date().toLocaleDateString('it-IT')}</div><div class="qr"><svg viewBox="0 0 ${n+8} ${n+8}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n+8}v${n+8}H0z"/><path d="${p}"/></svg><span>Modifica le procedure</span></div></div>`,{cls:'cover'});
+    H+=pg('',`<h1>Come si usa</h1><ol class="uso"><li><b>Guarda la finitura sulla scheda</b> di lavorazione e apri la procedura PRO corrispondente.</li><li><b>Segui le fasi in ordine.</b> Passa alla fase dopo solo quando tutti i controlli sono superati.</li><li><b>Se non sai come fare,</b> vai al codice nel riquadro: IS spiega come si fa, TB contiene i valori.</li><li><b>Se un controllo non è superato,</b> fermati e avvisa il responsabile di produzione.</li></ol><p class="nota"><b>Protezioni e aerazione:</b> valgono le schede di sicurezza dei prodotti e le istruzioni delle macchine.</p><h2>Indice</h2>${tab(['Codice','Titolo','Pag.'],docs.map(x=>[_esc(x.cod),_esc(x.titolo),x.tipo==='pro'&&!x.fasi.length?'da fare':`<i data-pag="${_esc(x.cod)}"></i>`]),'ind')}`);
+  }
+  usa.forEach(d=>{ const cod=_esc(d.cod), t=_esc(d.titolo);
+    if(d.tipo==='pro'){ if(!d.fasi.length) return; let n=0, m=0;
+      H+=pg(cod,`<small>${cod}</small><h1>${t}</h1><p class="lead">${tx(d.intro)}</p>${d.fasi.map((f,i)=>{ const a=m+1; m+=f.passi.length; return `<div class="mappa" style="--c:${COL[i%6]}"><b>${lett(i)}</b><span>${_esc(f.nome)}<small>${f.passi.length?`passaggi ${a}–${m}`:''}</small></span><em>pag. <i data-pag="${cod}/${_esc(f.id)}"></i></em></div>`; }).join('')}${d.fasi.some(f=>f.passi.some(p=>p.cas))?`<p class="nota"><b class="cas">Con cassetto</b> I passaggi con questa etichetta si saltano se sulla scheda non c'è il cassetto.</p>`:''}`,{ind:cod,mod:d.mod});
+      d.fasi.forEach((f,i)=>{ H+=pg(cod,`<small>${cod}, ${t.toLowerCase()}</small><h1 class="fase"><b>${lett(i)}</b>${_esc(f.nome)}</h1>${f.passi.map(p=>ps(++n,p)).join('')}${fig(f.foto,lett(i))}`,{ind:cod+'/'+_esc(f.id),mod:f.mod,col:COL[i%6],tab:lett(i),top:22+(i%7)*26}); });
+    } else if(d.tipo==='is'){ let n=0; const ri=richiami(D,d.cod), vuota=!d.gruppi.some(g=>g.passi.length);
+      H+=pg(cod,`<small>${cod}</small><h1>${t}</h1><p class="lead">${ri?`<b>Passaggi ${_esc(ri)}.</b> `:''}${d.postazione?`<b>Copia in:</b> ${tx(d.postazione)}.`:''}</p>${d.attrezzi?`<p><b>Attrezzi e materiali:</b> ${tx(d.attrezzi)}</p>`:`<h2>Attrezzi e materiali</h2>${righe(2)}`}${vuota?`<h2>Come si fa</h2>${[1,2,3,4,5,6].map(i=>ps(i,{})).join('')}`:d.gruppi.map(g=>(g.titolo?`<h2>${_esc(g.titolo)}</h2>`:'')+g.passi.map(p=>ps(++n,p)).join('')).join('')}${d.fin?`<p class="ok fin"><b>Controllo finale:</b> ${tx(d.fin)}</p>`:''}${fig(d.foto,d.cod+'-')}`,{ind:cod,mod:d.mod,cp:!vuota});
+    } else H+=pg(cod,`<small>${cod}</small><h1>${t}</h1><p class="lead">${tx(d.intro)}</p>${tab(d.colonne,d.righe.map(r=>d.colonne.map((_,i)=>i?tx(r[i]):`<b>${tx(r[i])}</b>`)),'alta')}<h2>Note</h2>${righe(3)}`,{ind:cod,mod:d.mod});
+  });
+  if(!solo) H+=pg('',`<h1>Correzioni dalla prova</h1><p class="lead">Scrivi qui cosa non è chiaro, manca o è nell'ordine sbagliato.</p>${tab(['Pagina','Cosa correggere','Chi'],Array(12).fill([]),'corr')}`);
+  const impagina=function(){
+    const fondo=p=>{ const c=p.querySelector('.co'), u=c.lastElementChild; return u&&u.getBoundingClientRect().bottom>c.getBoundingClientRect().bottom+1; };
+    for(let p=document.querySelector('.pg');p;p=p.nextElementSibling){
+      if(!p.classList.contains('pg')||p.classList.contains('cover')) continue; let nuova=null; const c=p.querySelector('.co'), testa=()=>nuova.querySelector('.segue');
+      while(fondo(p)){
+        const u=c.lastElementChild; if(c.children.length<4&&u.tagName!=='TABLE') break;
+        if(!nuova){ nuova=p.cloneNode(true); nuova.dataset.cod=''; const k=nuova.querySelector('.co'), h=k.querySelector('h1'), s=k.querySelector('small'); k.innerHTML=''; if(s) k.append(s); h.classList.add('segue'); if(!/\(segue\)$/.test(h.textContent)) h.append(' (segue)'); k.append(h); p.after(nuova); }
+        if(u.tagName==='TABLE'){ const b=u.tBodies[0]; if(b.rows.length<2) break; let t=testa().nextElementSibling; if(!t||t.tagName!=='TABLE'){ t=u.cloneNode(true); t.tBodies[0].innerHTML=''; testa().after(t); } t.tBodies[0].prepend(b.lastElementChild); }
+        else { testa().after(u); const v=c.lastElementChild; if(v.tagName==='H2') testa().after(v); }
+      }
+    }
+    const pp=[...document.querySelectorAll('.pg')], n={}; pp.forEach((p,i)=>{ p.classList.add(i%2?'sx':'dx'); if(p.dataset.cod) n[p.dataset.cod]=i+1; const b=p.querySelector('footer b'); if(b) b.textContent=i+1; if(p.dataset.tab){ const t=document.createElement('i'); t.className='tab'; t.textContent=p.dataset.tab; t.style.top=p.dataset.top+'mm'; p.append(t); } });
+    document.querySelectorAll('[data-pag]').forEach(e=>e.textContent=n[e.dataset.pag]||''); document.body.dataset.pagine=pp.length;
+  };
+  return `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=820"><title>Procedure di lavorazione${solo?' '+_esc(solo):''}</title><style>
+@page{size:A4;margin:0}*{box-sizing:border-box;min-width:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font:10.5pt/1.35 "Segoe UI",Roboto,Arial,sans-serif;color:#1C1A16}
+#bar{position:sticky;top:0;z-index:9;background:#1C1A16;color:#fff;padding:12px 16px;display:flex;gap:14px;align-items:center;justify-content:center}#bar button{font:600 15px sans-serif;padding:11px 18px;border:0;border-radius:6px;background:#fff;color:#1C1A16}@media screen{body{background:#8C8578}.pg{background:#fff;margin:12px auto}}@media print{#bar{display:none}}
+.pg{zoom:1.414;width:148.5mm;height:209.9mm;position:relative;padding:11mm 12mm 15mm;overflow:hidden;break-after:page;display:flex;flex-direction:column}.dx{padding-left:19mm}.sx{padding-right:19mm}.co{flex:1;min-height:0;display:flex;flex-direction:column}.co>*{flex-shrink:0}
+h1{font-size:20pt;line-height:1.1;margin:0 0 3mm}h2{font-size:12pt;margin:4mm 0 1.5mm}p{margin:0}small{font-size:9pt;color:#5C5648;display:block}.lead{margin-bottom:3mm}i{font-style:normal}
+footer{position:absolute;bottom:6mm;left:12mm;right:12mm;display:flex;justify-content:space-between;font-size:8.5pt;color:#5C5648}footer b{font-size:11pt;color:#1C1A16}
+.tab{position:absolute;width:9mm;height:22mm;background:var(--c);color:#fff;font:700 15pt/22mm "Segoe UI",Arial;text-align:center}.dx .tab{right:0}.sx .tab{left:0}.dx[data-tab]{padding-right:13mm}.sx[data-tab]{padding-left:13mm}
+.fase{display:flex;align-items:center;gap:3mm;color:var(--c)}.fase b{background:var(--c);color:#fff;width:11mm;height:11mm;line-height:10.5mm;text-align:center;border-radius:2mm;flex:none}
+.ps{display:flex;gap:3mm;padding:1.7mm 0;border-top:.3mm solid #CFC8BA;align-items:flex-start}.ps>b{font-size:14pt;line-height:1.15;width:9mm;flex:none;color:var(--c)}.ps>div{flex:1}.ok{color:#22563F;font-size:9.5pt;margin-top:.6mm}.rif{flex:none;border:.4mm solid var(--c);color:var(--c);font-weight:700;font-size:9pt;line-height:1.3;padding:.8mm 1.8mm;border-radius:1.2mm}
+.cas{background:#1C1A16;color:#fff;font-size:8pt;padding:.3mm 1.6mm;border-radius:1mm;white-space:nowrap}
+.foto{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin-top:3mm;flex:1 0 31mm!important;max-height:72mm}figure{margin:0;border:.7mm solid #A99F8B;border-radius:2mm;display:flex;flex-direction:column;overflow:hidden}.si{border-color:#2D6A4F}.no{border-color:#8B1A1A}.si figcaption b{color:#2D6A4F}.no figcaption b{color:#8B1A1A}figcaption{font-size:9pt;line-height:1.25;padding:1.2mm 2mm;border-top:.3mm solid #CFC8BA}figure img{flex:1;width:100%;min-height:0;object-fit:cover}figure img.dis{object-fit:contain;padding:1mm}.vuota{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#8C8578;font-size:9pt}.vuota b{font-size:13pt}
+table{border-collapse:collapse;width:100%;font-size:9.5pt}th{text-align:left;background:#EDE8DE;font-size:9pt}th,td{border:.3mm solid #A99F8B;padding:1.2mm 1.8mm;height:7mm}.alta td{height:13mm}.alta th:first-child{width:34%}.corr td{height:11mm}.corr th:first-child,.corr th:last-child{width:16%}.ind td:last-child,.ind td:first-child{white-space:nowrap}.ind td{height:6.4mm;padding-block:.5mm}
+.cp .ps{padding:.9mm 0}.cp .ps>b{font-size:12pt;width:7mm}.cp .riga{height:6.8mm}.riga{height:8.2mm;border-bottom:.3mm solid #A99F8B;display:flex;align-items:flex-end;padding-bottom:.6mm}.fin{margin-top:3mm}.uso{margin:0 0 2mm;padding-left:6mm}.uso li{margin-bottom:1.8mm}.nota{border:.4mm solid #A99F8B;border-radius:2mm;padding:2mm 3mm;font-size:9.5pt;margin-top:2mm}
+.mappa{display:flex;align-items:center;gap:4mm;border:.4mm solid var(--c);border-radius:2mm;overflow:hidden;height:18mm;margin-bottom:3mm}.mappa b{background:var(--c);color:#fff;font-size:20pt;width:16mm;align-self:stretch;display:grid;place-items:center}.mappa span{flex:1;font-size:13pt;font-weight:700;line-height:1.2}.mappa small{font-weight:400}.mappa em{font-style:normal;padding-right:4mm}
+.cover{background:#1C1A16!important;color:#fff;padding:22mm 14mm 16mm 20mm}.cover .co{justify-content:space-between}.logo{width:62mm}.tit h1{font-size:34pt}.tit p{font-size:15pt}.qr{width:32mm;text-align:center}.qr svg{width:32mm;display:block;border-radius:1.5mm;margin-bottom:1.5mm}.qr span{font-size:9pt;color:#fff}.cop{display:flex;justify-content:space-between;align-items:flex-end;font-size:10.5pt;color:#D9D0C0}
+</style></head><body><div id="bar"><button onclick="print()">Stampa o salva PDF</button><span>A4, fronte/retro, scala 100%</span></div>${H}<script>(${impagina})()<\/script></body></html>`;
+}
+
+// ── QR dell'opuscolo: …#procedure oppure …#procedure=IS-01 ──
+window.procDaQr=function(){
+  const m=(location.hash||'').match(/^#procedure(?:=([\w-]+))?$/i); if(!m) return; APERTO=m[1]?m[1].toUpperCase():null;
+  try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+  nav('procedure',[...document.querySelectorAll('.nav-item')].find(n=>(n.getAttribute('onclick')||'').includes("'procedure'")));
+};
+window.addEventListener('hashchange',()=>{ if($('login-overlay').style.display==='none') procDaQr(); });
 })();
 </script>
 
